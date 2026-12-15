@@ -34,7 +34,6 @@
       <p class="hint">사전 등록을 하지 않으셨다면 <a href="walkin.html">현장 등록</a>을 이용해 주세요.</p>
     </section>
 
-    <section id="result-view" class="card result" aria-live="polite" hidden></section>
   </main>
 
   <script src="config.js"></script>
@@ -43,12 +42,14 @@
     Checkin.mountVisitorForm({
       action: 'checkin',
       results: {
-        checked_in: { tone: 'ok', title: '체크인 완료', body: '{name}님, 환영합니다.' },
-        already: { tone: 'ok', title: '이미 체크인되었습니다', body: '{name}님은 {time}에 체크인하셨습니다.' },
+        checked_in: { tone: 'ok', label: '입장 확인', title: '운영진에게 이 화면을 보여주세요' },
+        already: {
+          tone: 'dup', label: '이미 입장 처리됨', title: '운영진에게 이 화면을 보여주세요',
+          note: '{time}에 이미 체크인된 정보입니다',
+        },
         not_on_list: {
-          tone: 'warn',
-          title: '명단에서 확인되지 않았습니다',
-          body: '입력하신 정보는 접수처에 전달되었습니다.<br>접수처 스태프에게 성함을 말씀해 주세요.',
+          tone: 'warn', label: '명단 확인 필요', title: '접수처 운영진에게 이 화면을 보여주세요',
+          note: '사전 등록 명단에서 찾지 못했습니다',
         },
       },
     });

@@ -38,7 +38,6 @@
       <p class="hint">사전 등록하셨다면 <a href="index.html">체크인</a> 화면을 이용해 주세요.</p>
     </section>
 
-    <section id="result-view" class="card result" aria-live="polite" hidden></section>
   </main>
 
   <script src="config.js"></script>
@@ -47,9 +46,12 @@
     Checkin.mountVisitorForm({
       action: 'walkin',
       results: {
-        registered: { tone: 'ok', title: '현장 등록 완료', body: '{name}님, 환영합니다.' },
-        checked_in: { tone: 'ok', title: '사전 등록이 확인되었습니다', body: '{name}님, 체크인이 완료되었습니다.' },
-        already: { tone: 'ok', title: '이미 등록되었습니다', body: '{name}님은 {time}에 입장 처리되었습니다.' },
+        registered: { tone: 'ok', label: '현장등록 완료', title: '운영진에게 이 화면을 보여주세요' },
+        checked_in: { tone: 'ok', label: '입장 확인', title: '운영진에게 이 화면을 보여주세요' },
+        already: {
+          tone: 'dup', label: '이미 입장 처리됨', title: '운영진에게 이 화면을 보여주세요',
+          note: '{time}에 이미 등록된 정보입니다',
+        },
       },
     });
   </script>

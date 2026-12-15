@@ -79,17 +79,18 @@ function checkIn_(body) {
   const hasSameName = table.rows.some(function (r) {
     return r.type === TYPE.PRE && normName_(r.name) === normName_(input.name);
   });
+  const time = now_();
   appendRow_(table, {
     name: input.name,
     phone: formatPhone_(input.phone),
     org: '',
     type: TYPE.OFF,
     status: STATUS.IN,
-    time: now_(),
+    time: time,
     source: 'QR체크인',
     memo: hasSameName ? '확인필요: 같은 이름의 사전등록자 있음(연락처 다름)' : '확인필요: 명단에 없음',
   });
-  return { ok: true, result: 'not_on_list', name: input.name };
+  return { ok: true, result: 'not_on_list', name: input.name, type: TYPE.OFF, time: time, no: countVisited_(table) + 1 };
 }
 
 /** QR 2: 현장 등록. 이미 명단에 있으면 그 행을 체크인, 아니면 '현장등록'으로 추가. */
@@ -99,22 +100,23 @@ function walkIn_(body) {
   const match = findByPhone_(table.rows, input.phone);
   if (match) return markVisited_(table, match, input, '현장등록QR');
 
+  const time = now_();
   appendRow_(table, {
     name: input.name,
     phone: formatPhone_(input.phone),
     org: input.org,
     type: TYPE.WALKIN,
     status: STATUS.IN,
-    time: now_(),
+    time: time,
     source: '현장등록QR',
     memo: '',
   });
-  return { ok: true, result: 'registered', name: input.name };
+  return { ok: true, result: 'registered', name: input.name, type: TYPE.WALKIN, time: time, no: countVisited_(table) + 1 };
 }
 
 function markVisited_(table, row, input, source) {
   if (row.status === STATUS.IN) {
-    return { ok: true, result: 'already', name: input.name, time: row.time };
+    return { ok: true, result: 'already', name: input.name, type: row.type, time: row.time };
   }
   const notes = row.memo ? [row.memo] : [];
   if (normName_(row.name) !== normName_(input.name)) notes.push('입력 이름 다름: ' + input.name);
@@ -129,7 +131,12 @@ function markVisited_(table, row, input, source) {
   };
   if (input.org && !row.org) changes.org = input.org;
   updateRow_(table, row.rowNum, changes);
-  return { ok: true, result: 'checked_in', name: input.name };
+  return { ok: true, result: 'checked_in', name: input.name, type: changes.type, time: changes.time, no: countVisited_(table) };
+}
+
+/** 지금까지 입장한 인원 수 (입장 번호로 사용) */
+function countVisited_(table) {
+  return table.rows.filter(function (r) { return r.status === STATUS.IN; }).length;
 }
 
 // ---------------------------------------------------------------- 관리자 동작

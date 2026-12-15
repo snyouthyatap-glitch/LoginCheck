@@ -76,7 +76,6 @@
     applyCommonText();
     const form = document.getElementById('form');
     const formView = document.getElementById('form-view');
-    const resultView = document.getElementById('result-view');
     const errorBox = form.querySelector('.form-error');
     const submit = form.querySelector('button[type="submit"]');
     const submitLabel = submit.textContent;
@@ -123,22 +122,85 @@
     });
 
     function showResult(spec, data) {
-      const vars = { name: escapeHtml(data.name), time: escapeHtml(shortTime(data.time)) };
-      resultView.className = 'card result ' + spec.tone;
-      resultView.innerHTML =
-        '<div class="icon">' + ICONS[spec.tone] + '</div>' +
-        '<h2>' + fill(spec.title, vars) + '</h2>' +
-        '<p>' + fill(spec.body, vars) + '</p>' +
-        '<button type="button" class="btn block" id="again">처음으로</button>';
-      formView.hidden = true;
-      resultView.hidden = false;
-      document.getElementById('again').addEventListener('click', function () {
-        form.reset();
-        resultView.hidden = true;
-        formView.hidden = false;
-        form.elements.name.focus();
-      });
+      const pass = {
+        tone: spec.tone, label: spec.label, title: spec.title, note: spec.note || '',
+        name: data.name, type: data.type || '', time: data.time || '', no: data.no || '',
+        phone: maskPhone(phone.value), date: today(),
+      };
+      try { localStorage.setItem(PASS_STORE, JSON.stringify(pass)); } catch (e) { /* 저장 실패는 무시 */ }
+      form.reset();
+      showPass(pass);
     }
+
+    // 같은 휴대폰으로 다시 열었을 때 오늘의 확인증 다시 보기
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(PASS_STORE) || 'null'); } catch (e) { saved = null; }
+    if (saved && saved.date === today()) {
+      const again = document.createElement('button');
+      again.type = 'button';
+      again.className = 'btn block reopen';
+      again.textContent = saved.name + '님 입장 확인 화면 다시 보기';
+      again.addEventListener('click', function () { showPass(saved); });
+      formView.after(again);
+    }
+  }
+
+  const PASS_STORE = 'checkin_last_pass';
+
+  function today() {
+    const d = new Date();
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+
+  function maskPhone(value) {
+    const d = String(value || '').replace(/\D/g, '');
+    return d.length >= 10 ? d.slice(0, 3) + '-****-' + d.slice(-4) : '';
+  }
+
+  function clockText() {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, '0'); }).join(':');
+  }
+
+  /** 운영진에게 보여주는 전체 화면 입장 확인증 */
+  function showPass(p) {
+    const old = document.getElementById('pass');
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.id = 'pass';
+    el.className = 'pass ' + p.tone;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    const meta = [];
+    if (p.type) meta.push('<span>' + escapeHtml(p.type) + '</span>');
+    if (p.no) meta.push('<span>입장 No. ' + escapeHtml(p.no) + '</span>');
+    if (p.phone) meta.push('<span>' + escapeHtml(p.phone) + '</span>');
+    el.innerHTML =
+      '<div class="pass-top">' + escapeHtml(config.EVENT_NAME || '') + '</div>' +
+      '<div class="pass-body">' +
+        '<div class="pass-icon">' + ICONS[p.tone === 'warn' ? 'warn' : 'ok'] + '</div>' +
+        '<div class="pass-label">' + escapeHtml(p.label) + '</div>' +
+        '<div class="pass-name">' + escapeHtml(p.name) + '</div>' +
+        '<div class="pass-meta">' + meta.join('') + '</div>' +
+        (p.note ? '<div class="pass-note">' + fill(p.note, { time: escapeHtml(shortTime(p.time)) }) + '</div>' : '') +
+        '<div class="pass-times">' +
+          '<div><small>체크인</small><b>' + escapeHtml(shortTime(p.time) || '-') + '</b></div>' +
+          '<div><small>현재 시각</small><b class="pass-clock"><i class="live"></i><span>' + clockText() + '</span></b></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="pass-foot">' +
+        '<p>' + escapeHtml(p.title) + '</p>' +
+        '<button type="button" class="pass-close">닫기</button>' +
+      '</div>';
+    document.body.appendChild(el);
+    document.body.classList.add('pass-open');
+    const clock = el.querySelector('.pass-clock span');
+    const timer = setInterval(function () { clock.textContent = clockText(); }, 1000);
+    el.querySelector('.pass-close').addEventListener('click', function () {
+      clearInterval(timer);
+      el.remove();
+      document.body.classList.remove('pass-open');
+    });
   }
 
   window.Checkin = {
