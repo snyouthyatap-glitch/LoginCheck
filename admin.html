@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>체크인 관리</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <!-- 로그인 -->
+  <main id="login" class="shell login">
+    <header class="event">
+      <p class="eyebrow">관리자</p>
+      <h1 data-event-name>행사</h1>
+    </header>
+    <form id="login-form" class="card" novalidate>
+      <label class="field">
+        <span>관리자 키</span>
+        <input name="key" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="form-error" role="alert" hidden></p>
+      <button type="submit" class="btn primary block">들어가기</button>
+      <p class="hint">관리자 키는 구글 시트 메뉴 &gt; 체크인 관리 &gt; 관리자 키 보기 에서 확인할 수 있습니다.</p>
+    </form>
+  </main>
+
+  <!-- 대시보드 -->
+  <main id="app" class="admin" hidden>
+    <header class="admin-head">
+      <div>
+        <h1 data-event-name>행사</h1>
+        <div class="meta" id="updated">불러오는 중…</div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="refresh" type="button">새로고침</button>
+        <button class="btn" id="export" type="button">CSV 내려받기</button>
+        <button class="btn danger" id="finalize" type="button">노쇼 확정</button>
+        <button class="btn" id="logout" type="button">로그아웃</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" data-tab="dashboard">출결 현황</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="qr">QR 코드</button>
+    </nav>
+
+    <section id="view-dashboard">
+      <div id="notice" class="notice" hidden></div>
+      <div class="stats" id="stats"></div>
+      <div class="toolbar">
+        <div class="chips" id="filters"></div>
+        <input class="search" id="search" type="search" placeholder="이름·연락처·소속 검색">
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>이름</th><th>연락처</th><th>소속</th><th>구분</th><th>상태</th><th>체크인</th><th>메모</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-qr" hidden>
+      <p class="no-print hint" style="text-align:left;margin:0 0 14px">
+        아래 QR을 인쇄해 입구에 붙여 두세요. 인쇄 버튼을 누르면 QR마다 한 페이지씩 출력됩니다.
+      </p>
+      <div class="qr-grid">
+        <article class="qr-card">
+          <p class="event-name" data-event-name>행사</p>
+          <h2>사전 등록자 체크인</h2>
+          <p class="desc">카메라로 QR을 찍고 이름과 연락처를 입력해 주세요</p>
+          <div class="qr" id="qr-checkin"></div>
+          <p class="url" id="url-checkin"></p>
+          <div class="row">
+            <button class="btn small" type="button" data-download="checkin">이미지 저장</button>
+          </div>
+        </article>
+        <article class="qr-card">
+          <p class="event-name" data-event-name>행사</p>
+          <h2>현장 등록</h2>
+          <p class="desc">사전 등록을 하지 않으신 분은 QR을 찍고 등록해 주세요</p>
+          <div class="qr" id="qr-walkin"></div>
+          <p class="url" id="url-walkin"></p>
+          <div class="row">
+            <button class="btn small" type="button" data-download="walkin">이미지 저장</button>
+          </div>
+        </article>
+      </div>
+      <div class="no-print" style="margin-top:16px">
+        <button class="btn primary" type="button" onclick="window.print()">QR 인쇄</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="assets/app.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="assets/admin.js"></script>
+</body>
+</html>
