@@ -28,6 +28,21 @@
           <span>소속 <small>(선택)</small></span>
           <input name="org" autocomplete="organization" maxlength="60">
         </label>
+        <label class="field">
+          <span>어떻게 알고 오셨나요?</span>
+          <select name="channel" required>
+            <option value="" selected disabled>선택해 주세요</option>
+            <option>센터 내 포스터</option>
+            <option>SNS</option>
+            <option>지인 추천</option>
+            <option>현장 진행되는 것을 보고</option>
+            <option value="기타">기타 (직접 입력)</option>
+          </select>
+        </label>
+        <label class="field" id="channel-other" hidden>
+          <span>기타 내용</span>
+          <input name="channel_other" maxlength="40" placeholder="예: 홈페이지, 현수막">
+        </label>
         <label class="consent">
           <input type="checkbox" name="consent">
           <span data-privacy></span>

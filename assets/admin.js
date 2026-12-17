@@ -102,6 +102,12 @@
       return '<div class="stat ' + c.tone + '"><div class="label">' + c.label + '</div>' +
         '<div class="value">' + c.value + '</div>' + (c.sub ? '<div class="sub">' + c.sub + '</div>' : '') + '</div>';
     }).join('');
+    const ch = s.channels || [];
+    $('channels').innerHTML = ch.length
+      ? '<span class="channels-title">현장등록 유입경로</span>' + ch.map(function (c) {
+          return '<span class="channel">' + esc(c.name) + ' <b>' + c.count + '</b></span>';
+        }).join('')
+      : '';
   }
 
   function renderFilters() {
@@ -140,7 +146,7 @@
   function renderRows() {
     const rows = visibleRows();
     if (!rows.length) {
-      $('rows').innerHTML = '<tr><td colspan="8" class="empty">표시할 사람이 없습니다.</td></tr>';
+      $('rows').innerHTML = '<tr><td colspan="9" class="empty">표시할 사람이 없습니다.</td></tr>';
       return;
     }
     $('rows').innerHTML = rows.map(function (r) {
@@ -151,6 +157,7 @@
         '<td><strong>' + esc(r.name) + '</strong></td>' +
         '<td class="num">' + esc(r.phone) + '</td>' +
         '<td>' + esc(r.org) + '</td>' +
+        '<td>' + esc(r.channel) + '</td>' +
         '<td><span class="badge ' + esc(r.type) + '">' + esc(r.type) + '</span></td>' +
         '<td><span class="badge ' + esc(r.status) + '">' + esc(r.status) + '</span></td>' +
         '<td class="num">' + esc(C.shortTime(r.time)) + '</td>' +
@@ -179,9 +186,9 @@
 
   // ---------- CSV ----------
   $('export').addEventListener('click', function () {
-    const head = ['이름', '연락처', '소속', '구분', '상태', '체크인시간', '경로', '메모'];
+    const head = ['이름', '연락처', '소속', '유입경로', '구분', '상태', '체크인시간', '경로', '메모'];
     const lines = [head].concat(state.rows.map(function (r) {
-      return [r.name, r.phone, r.org, r.type, r.status, r.time, r.source, r.memo];
+      return [r.name, r.phone, r.org, r.channel, r.type, r.status, r.time, r.source, r.memo];
     })).map(function (cols) {
       return cols.map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
     });

@@ -92,6 +92,20 @@
       phone.value = formatPhoneInput(phone.value);
     });
 
+    // 현장등록: "어떻게 알고 오셨나요?" — 기타 선택 시 직접 입력칸 표시
+    const channel = form.elements.channel;
+    const otherWrap = document.getElementById('channel-other');
+    function syncOther() {
+      if (otherWrap) otherWrap.hidden = !channel || channel.value !== '기타';
+    }
+    if (channel) {
+      channel.addEventListener('change', function () {
+        syncOther();
+        if (!otherWrap.hidden) form.elements.channel_other.focus();
+      });
+      form.addEventListener('reset', function () { setTimeout(syncOther, 0); });
+    }
+
     function showError(msg) {
       errorBox.textContent = msg;
       errorBox.hidden = !msg;
@@ -104,6 +118,16 @@
       const digits = phone.value.replace(/\D/g, '');
       if (!name) return showError('이름을 입력해 주세요.');
       if (!/^01[016789]\d{7,8}$/.test(digits)) return showError('휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)');
+      let channelValue = '';
+      if (channel) {
+        if (!channel.value) return showError('어떻게 알고 오셨는지 선택해 주세요.');
+        channelValue = channel.value;
+        if (channelValue === '기타') {
+          const other = form.elements.channel_other.value.trim();
+          if (!other) return showError('기타 내용을 입력해 주세요.');
+          channelValue = '기타: ' + other;
+        }
+      }
       if (!form.elements.consent.checked) return showError('개인정보 수집·이용에 동의해 주세요.');
 
       submit.disabled = true;
@@ -111,6 +135,7 @@
       try {
         const payload = { action: opts.action, name: name, phone: digits };
         if (form.elements.org) payload.org = form.elements.org.value.trim();
+        if (channel) payload.channel = channelValue;
         const data = await api(payload);
         showResult(opts.results[data.result] || { tone: 'ok', title: '완료되었습니다', body: '' }, data);
       } catch (err) {

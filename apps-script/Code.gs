@@ -24,7 +24,11 @@ const FIELDS = [
   { key: 'time', header: '체크인시간', aliases: ['체크인시간', '체크인 시간'] },
   { key: 'source', header: '경로', aliases: ['경로'] },
   { key: 'memo', header: '메모', aliases: ['메모', '비고'] },
+  { key: 'channel', header: '유입경로', aliases: ['유입경로', '알게된경로', '방문계기'] },
 ];
+
+// 현장등록 "어떻게 알고 오셨나요?" 선택지 (walkin.html 과 같은 순서)
+const CHANNELS = ['센터 내 포스터', 'SNS', '지인 추천', '현장 진행되는 것을 보고', '기타'];
 
 // ---------------------------------------------------------------- 웹 앱
 
@@ -110,6 +114,7 @@ function walkIn_(body) {
     time: time,
     source: '현장등록QR',
     memo: '',
+    channel: input.channel,
   });
   return { ok: true, result: 'registered', name: input.name, type: TYPE.WALKIN, time: time, no: countVisited_(table) + 1 };
 }
@@ -130,6 +135,7 @@ function markVisited_(table, row, input, source) {
     memo: notes.join(' / '),
   };
   if (input.org && !row.org) changes.org = input.org;
+  if (input.channel && !row.channel) changes.channel = input.channel;
   updateRow_(table, row.rowNum, changes);
   return { ok: true, result: 'checked_in', name: input.name, type: changes.type, time: changes.time, no: countVisited_(table) };
 }
@@ -183,7 +189,7 @@ function buildReport_() {
     rows: rows.map(function (r) {
       return {
         row: r.rowNum, name: r.name, phone: formatPhone_(normPhone_(r.phone)) || String(r.phone),
-        org: r.org, type: r.type, status: r.status, time: r.time, source: r.source, memo: r.memo,
+        org: r.org, type: r.type, status: r.status, time: r.time, source: r.source, memo: r.memo, channel: r.channel,
       };
     }),
     updatedAt: now_(),
@@ -201,7 +207,21 @@ function summarize_(rows) {
     walkIn: rows.filter(function (r) { return r.type === TYPE.WALKIN; }).length,
     attended: rows.filter(function (r) { return r.status === STATUS.IN; }).length,
     rate: pre.length ? Math.round((preVisited / pre.length) * 1000) / 10 : 0,
+    channels: countChannels_(rows),
   };
+}
+
+/** 현장등록자의 유입경로별 인원 ("기타: …" 는 기타로 묶음) */
+function countChannels_(rows) {
+  const counts = {};
+  CHANNELS.forEach(function (c) { counts[c] = 0; });
+  rows.forEach(function (r) {
+    if (r.type !== TYPE.WALKIN || !r.channel) return;
+    const key = r.channel.indexOf('기타') === 0 ? '기타' : r.channel;
+    counts[key] = (counts[key] || 0) + 1;
+  });
+  return CHANNELS.concat(Object.keys(counts).filter(function (k) { return CHANNELS.indexOf(k) < 0; }))
+    .map(function (k) { return { name: k, count: counts[k] }; });
 }
 
 // ---------------------------------------------------------------- 시트 메뉴
@@ -303,6 +323,9 @@ function writeSummarySheet_() {
     ['갱신 시각', now_()],
   ]);
   sheet.getRange(1, 1, 1, 2).setFontWeight('bold').setBackground('#eef1f4');
+  const channelRows = [['현장등록 유입경로', '인원']].concat(s.channels.map(function (c) { return [c.name, c.count]; }));
+  sheet.getRange(11, 1, channelRows.length, 2).setValues(channelRows);
+  sheet.getRange(11, 1, 1, 2).setFontWeight('bold').setBackground('#eef1f4');
   sheet.setColumnWidth(1, 200);
 }
 
@@ -358,6 +381,7 @@ function openTable_(sheetArg) {
       time: cellText_(v[cols.time]),
       source: cellText_(v[cols.source]),
       memo: cellText_(v[cols.memo]),
+      channel: cellText_(v[cols.channel]),
     });
   });
   return { sheet: sheet, cols: cols, width: width, rows: rows };
@@ -425,9 +449,10 @@ function validateInput_(body) {
   const name = String(body.name || '').trim().replace(/\s+/g, ' ');
   const phone = normPhone_(body.phone);
   const org = String(body.org || '').trim().slice(0, 60);
+  const channel = String(body.channel || '').trim().slice(0, 50);
   if (!name || name.length > 30) throw new Error('이름을 정확히 입력해 주세요.');
   if (!/^01[016789]\d{7,8}$/.test(phone)) throw new Error('휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)');
-  return { name: name, phone: phone, org: org };
+  return { name: name, phone: phone, org: org, channel: channel };
 }
 
 function normPhone_(value) {
