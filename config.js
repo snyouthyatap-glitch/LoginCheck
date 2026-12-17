@@ -1,7 +1,7 @@
 // 이 파일은 처음 한 번만 수정하면 됩니다. 행사는 관리 페이지(admin.html)에서 만듭니다.
 window.APP_CONFIG = {
   // Apps Script 웹 앱 배포 URL (…/exec 로 끝나는 주소)
-  API_URL: 'https://script.google.com/macros/s/여기에_배포_ID/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbwlibt1yh_Im-fAwIry7QksBGr9pefPdwjqECVDsv_TbIKMWSQxss9T9_15rGprJATb/exec',
 
   // 관리 페이지 상단에 표시할 이름 (기관명 등)
   SITE_NAME: '행사 체크인',
