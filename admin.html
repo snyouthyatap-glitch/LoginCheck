@@ -16,12 +16,12 @@
     </header>
     <form id="login-form" class="card" novalidate>
       <label class="field">
-        <span>관리자 키</span>
-        <input name="key" type="password" autocomplete="current-password" required>
+        <span>관리자 PIN</span>
+        <input name="key" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" placeholder="••••••" required>
       </label>
       <p class="form-error" role="alert" hidden></p>
       <button type="submit" class="btn primary block">들어가기</button>
-      <p class="hint">관리자 키는 구글 시트 메뉴 &gt; 체크인 관리 &gt; 관리자 키 보기 에서 확인할 수 있습니다.</p>
+      <p class="hint">PIN 은 구글 시트 메뉴 &gt; 체크인 관리 &gt; 관리자 PIN 보기 에서 확인하고, 관리자 PIN 바꾸기 에서 바꿀 수 있습니다.</p>
     </form>
   </main>
 

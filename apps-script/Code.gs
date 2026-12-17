@@ -2,7 +2,8 @@
  * 행사 체크인 시스템 - Google Apps Script 백엔드 (여러 행사 지원)
  *
  * 1) 구글 시트 > 확장 프로그램 > Apps Script 에 이 파일 내용을 붙여넣고 저장
- * 2) 함수 목록에서 setup 을 한 번 실행 (권한 허용) → 관리자 키가 표시됨
+ * 2) 함수 목록에서 setup 을 한 번 실행 (권한 허용) → 관리자 PIN 이 표시됨
+ *    PIN 을 원하는 숫자로 바꾸려면: 시트 메뉴 > 체크인 관리 > 관리자 PIN 바꾸기
  * 3) 배포 > 새 배포 > 웹 앱 (실행: 나 / 액세스 권한: 모든 사용자) → URL 을 config.js 에 입력
  * 4) 행사마다: 관리 페이지(admin.html) 또는 시트 메뉴 > 체크인 관리 > 새 행사 만들기
  *
@@ -384,19 +385,19 @@ function onOpen() {
     .addItem('요약 시트 갱신', 'refreshSummary')
     .addSeparator()
     .addItem('초기 설정', 'setup')
-    .addItem('관리자 키 보기', 'showAdminKey')
-    .addItem('관리자 키 새로 만들기', 'resetAdminKey')
+    .addItem('관리자 PIN 보기', 'showAdminPin')
+    .addItem('관리자 PIN 바꾸기', 'changeAdminPin')
     .addToUi();
 }
 
-/** 처음 한 번: 행사목록 시트와 관리자 키 만들기 */
+/** 처음 한 번: 행사목록 시트와 관리자 PIN 만들기 */
 function setup() {
   registrySheet_();
-  const key = getOrCreateAdminKey_();
+  const pin = getOrCreateAdminPin_();
   writeSummarySheet_();
   SpreadsheetApp.getUi().alert(
     '초기 설정 완료\n\n' +
-    '관리자 키: ' + key + '\n(관리 페이지 로그인에 사용합니다. 메뉴 > 체크인 관리 > 관리자 키 보기 에서 다시 확인할 수 있습니다.)\n\n' +
+    '관리자 PIN: ' + pin + '\n(관리 페이지 로그인에 사용합니다. 메뉴 > 체크인 관리 > 관리자 PIN 바꾸기 에서 원하는 숫자로 바꿀 수 있습니다.)\n\n' +
     '다음 단계\n' +
     '1) 배포 > 새 배포 > 웹 앱 (액세스 권한: 모든 사용자) → URL 을 config.js 에 입력\n' +
     '2) 관리 페이지 또는 메뉴 > 체크인 관리 > 새 행사 만들기'
@@ -464,13 +465,22 @@ function refreshSummary() {
   writeSummarySheet_();
 }
 
-function showAdminKey() {
-  SpreadsheetApp.getUi().alert('관리자 키: ' + getOrCreateAdminKey_());
+function showAdminPin() {
+  SpreadsheetApp.getUi().alert('관리자 PIN: ' + getOrCreateAdminPin_());
 }
 
-function resetAdminKey() {
-  PropertiesService.getScriptProperties().deleteProperty('ADMIN_KEY');
-  SpreadsheetApp.getUi().alert('새 관리자 키: ' + getOrCreateAdminKey_() + '\n기존 키로 로그인한 관리 페이지는 다시 로그인해야 합니다.');
+function changeAdminPin() {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt('관리자 PIN 바꾸기', '새 PIN 을 숫자 ' + PIN_MIN + '~' + PIN_MAX + '자리로 입력하세요.', ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const pin = res.getResponseText().trim();
+  if (!isValidPin_(pin)) {
+    ui.alert('PIN 은 숫자 ' + PIN_MIN + '~' + PIN_MAX + '자리여야 합니다. 다시 시도해 주세요.');
+    return;
+  }
+  PropertiesService.getScriptProperties().setProperty('ADMIN_KEY', pin);
+  CacheService.getScriptCache().remove(PIN_FAIL_KEY);
+  ui.alert('관리자 PIN 을 ' + pin + ' 으로 바꿨습니다.\n이미 로그인한 관리 페이지는 새 PIN 으로 다시 로그인해야 합니다.');
 }
 
 /** 요약 시트: 행사별 한 줄씩 */
@@ -736,20 +746,42 @@ function columnLetter_(n) {
 
 // ================================================================ 보안 / 공통
 
-function getOrCreateAdminKey_() {
+// 관리자 PIN. 틀린 시도가 PIN_MAX_FAILS 번 쌓이면 PIN_LOCK_SECONDS 동안 관리자 기능 전체를 잠급니다.
+const PIN_MIN = 4;
+const PIN_MAX = 8;
+const PIN_MAX_FAILS = 10;
+const PIN_LOCK_SECONDS = 600;
+const PIN_FAIL_KEY = 'admin_pin_fails';
+
+function isValidPin_(pin) {
+  return new RegExp('^\\d{' + PIN_MIN + ',' + PIN_MAX + '}$').test(String(pin));
+}
+
+function getOrCreateAdminPin_() {
   const props = PropertiesService.getScriptProperties();
-  let key = props.getProperty('ADMIN_KEY');
-  if (!key) {
-    key = Utilities.getUuid().replace(/-/g, '').slice(0, 10);
-    props.setProperty('ADMIN_KEY', key);
+  let pin = props.getProperty('ADMIN_KEY');
+  if (!isValidPin_(pin)) {
+    // 처음이거나 예전 영문·숫자 혼합 값이 남아 있으면 6자리 숫자 PIN 으로 새로 만듦
+    pin = String(Math.floor(100000 + Math.random() * 900000));
+    props.setProperty('ADMIN_KEY', pin);
   }
-  return key;
+  return pin;
 }
 
 function requireAdmin_(key) {
   const stored = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
-  if (!stored) throw new Error('관리자 키가 아직 없습니다. Apps Script 에서 setup 을 실행해 주세요.');
-  if (String(key || '') !== stored) throw new Error('관리자 키가 올바르지 않습니다.');
+  if (!stored) throw new Error('관리자 PIN 이 아직 없습니다. Apps Script 에서 setup 을 실행해 주세요.');
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get(PIN_FAIL_KEY) || 0);
+  if (fails >= PIN_MAX_FAILS) {
+    throw new Error('PIN 을 여러 번 틀려 ' + PIN_LOCK_SECONDS / 60 + '분 동안 잠겼습니다. 잠시 후 다시 시도해 주세요.');
+  }
+  if (String(key || '') !== stored) {
+    cache.put(PIN_FAIL_KEY, String(fails + 1), PIN_LOCK_SECONDS);
+    const left = PIN_MAX_FAILS - fails - 1;
+    if (left <= 0) throw new Error('PIN 을 여러 번 틀려 ' + PIN_LOCK_SECONDS / 60 + '분 동안 잠겼습니다. 잠시 후 다시 시도해 주세요.');
+    throw new Error('관리자 PIN 이 올바르지 않습니다.' + (left <= 3 ? ' (' + left + '번 더 틀리면 잠깁니다)' : ''));
+  }
 }
 
 function withLock_(fn) {

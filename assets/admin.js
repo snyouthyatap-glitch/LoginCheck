@@ -36,7 +36,12 @@
     e.preventDefault();
     const err = loginForm.querySelector('.form-error');
     err.hidden = true;
-    state.key = loginForm.elements.key.value.trim();
+    state.key = loginForm.elements.key.value.replace(/\D/g, '');
+    if (!/^\d{4,8}$/.test(state.key)) {
+      err.textContent = 'PIN 은 숫자 4~8자리입니다.';
+      err.hidden = false;
+      return;
+    }
     try {
       await loadEvents();
       localStorage.setItem(KEY_STORE, state.key);
