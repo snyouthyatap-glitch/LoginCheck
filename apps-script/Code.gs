@@ -1,36 +1,43 @@
 /**
- * 행사 체크인 시스템 - Google Apps Script 백엔드
+ * 행사 체크인 시스템 - Google Apps Script 백엔드 (여러 행사 지원)
  *
  * 1) 구글 시트 > 확장 프로그램 > Apps Script 에 이 파일 내용을 붙여넣고 저장
  * 2) 함수 목록에서 setup 을 한 번 실행 (권한 허용) → 관리자 키가 표시됨
  * 3) 배포 > 새 배포 > 웹 앱 (실행: 나 / 액세스 권한: 모든 사용자) → URL 을 config.js 에 입력
+ * 4) 행사마다: 관리 페이지(admin.html) 또는 시트 메뉴 > 체크인 관리 > 새 행사 만들기
  *
  * 코드를 수정했다면: 배포 > 배포 관리 > 연필 > 버전 "새 버전" 으로 다시 배포 (URL 유지됨)
  */
 
-const SHEET_NAME = '명단';
-const SUMMARY_SHEET_NAME = '요약';
+const REGISTRY_SHEET = '행사목록';
+const SUMMARY_SHEET = '요약';
+const REGISTRY_HEADERS = ['행사ID', '행사이름', '시트ID(수정 금지)', '생성일시'];
 
-const TYPE = { PRE: '사전등록', OFF: '명단외', WALKIN: '현장등록' };
+const VISIT = { RESERVED: '예약', WALKIN: '현장방문' };
 const STATUS = { NONE: '미방문', IN: '방문', NOSHOW: '노쇼' };
+const CHECK_NEEDED = '확인필요';
 
-// 시트 열 정의. 헤더 이름(별칭 포함)으로 열을 찾으므로 열 순서는 자유입니다.
+// 행사 시트의 열. 새 행사 시트는 이 순서로 만들어집니다.
+// 기존 엑셀 명단을 붙여넣을 때는 헤더 이름(별칭 포함)으로 열을 찾으므로 순서가 달라도 됩니다.
 const FIELDS = [
   { key: 'name', header: '이름', aliases: ['이름', '성명', '성함', 'name'] },
   { key: 'phone', header: '연락처', aliases: ['연락처', '전화번호', '휴대폰', '휴대폰번호', '핸드폰', '휴대전화', '전화', 'phone', 'mobile'] },
-  { key: 'org', header: '소속', aliases: ['소속', '회사', '기관', '소속기관'] },
-  { key: 'type', header: '구분', aliases: ['구분'] },
-  { key: 'status', header: '상태', aliases: ['상태'] },
-  { key: 'time', header: '체크인시간', aliases: ['체크인시간', '체크인 시간'] },
+  { key: 'birth', header: '생년월일', aliases: ['생년월일', '생일', '출생일', 'birth', 'birthday'] },
+  { key: 'gender', header: '성별', aliases: ['성별', 'gender', 'sex'] },
+  { key: 'age', header: '나이', aliases: ['나이', '연령', '만나이', 'age'] },
+  { key: 'visit', header: '방문형태', aliases: ['방문형태', '구분', '예약구분', '방문구분'] },
+  { key: 'status', header: '상태', aliases: ['상태', '출석'] },
+  { key: 'time', header: '체크인시간', aliases: ['체크인시간', '입장시간'] },
   { key: 'source', header: '경로', aliases: ['경로'] },
-  { key: 'memo', header: '메모', aliases: ['메모', '비고'] },
   { key: 'channel', header: '유입경로', aliases: ['유입경로', '알게된경로', '방문계기'] },
+  { key: 'memo', header: '메모', aliases: ['메모', '비고'] },
 ];
 
-// 현장등록 "어떻게 알고 오셨나요?" 선택지 (walkin.html 과 같은 순서)
+// 현장방문 "어떻게 알고 오셨나요?" 선택지 (walkin.html 과 같은 순서)
 const CHANNELS = ['센터 내 포스터', 'SNS', '지인 추천', '현장 진행되는 것을 보고', '기타'];
+const AGE_BANDS = ['10세 미만', '10대', '20대', '30대', '40대', '50대', '60대', '70세 이상'];
 
-// ---------------------------------------------------------------- 웹 앱
+// ================================================================ 웹 앱
 
 function doGet() {
   return json_({ ok: true, message: '체크인 API가 동작 중입니다.' });
@@ -44,11 +51,19 @@ function doPost(e) {
     return json_({ ok: false, error: '잘못된 요청입니다.' });
   }
   try {
-    if (body.action === 'list') {
-      requireAdmin_(body.key);
-      return json_(buildReport_());
+    switch (body.action) {
+      // 읽기 전용 요청은 잠금 없이 처리
+      case 'event':
+        return json_(publicEvent_(body.e));
+      case 'events':
+        requireAdmin_(body.key);
+        return json_({ ok: true, events: listEventsWithCounts_() });
+      case 'list':
+        requireAdmin_(body.key);
+        return json_(buildReport_(getEvent_(body.e)));
+      default:
+        return json_(withLock_(function () { return route_(body); }));
     }
-    return json_(withLock_(function () { return route_(body); }));
   } catch (err) {
     return json_({ ok: false, error: err && err.message ? err.message : String(err) });
   }
@@ -57,87 +72,202 @@ function doPost(e) {
 function route_(body) {
   switch (body.action) {
     case 'checkin':
-      return checkIn_(body);
+      return checkIn_(getEvent_(body.e), body);
     case 'walkin':
-      return walkIn_(body);
+      return walkIn_(getEvent_(body.e), body);
+    case 'create_event':
+      requireAdmin_(body.key);
+      return { ok: true, event: createEvent_(body.name) };
     case 'set_status':
       requireAdmin_(body.key);
-      return setStatus_(body);
+      return setStatus_(getEvent_(body.e), body);
     case 'finalize':
       requireAdmin_(body.key);
-      return finalize_();
+      return finalize_(getEvent_(body.e));
     default:
       throw new Error('알 수 없는 요청입니다.');
   }
 }
 
-// ---------------------------------------------------------------- 방문자 동작
+// ================================================================ 행사 (여러 행사 관리)
 
-/** QR 1: 사전등록자 체크인. 명단에 있으면 방문 처리, 없으면 '명단외'로 추가. */
-function checkIn_(body) {
+function registrySheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(REGISTRY_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(REGISTRY_SHEET, 0);
+    sheet.getRange(1, 1, 1, REGISTRY_HEADERS.length).setValues([REGISTRY_HEADERS])
+      .setFontWeight('bold').setBackground('#eef1f4');
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, sheet.getMaxRows(), 1).setNumberFormat('@');
+  }
+  return sheet;
+}
+
+function listEvents_() {
+  const sheet = registrySheet_();
+  const last = sheet.getLastRow();
+  if (last < 2) return [];
+  return sheet.getRange(2, 1, last - 1, REGISTRY_HEADERS.length).getValues()
+    .map(function (v) {
+      return { id: cellText_(v[0]), name: cellText_(v[1]), sheetId: Number(v[2]), createdAt: cellText_(v[3]) };
+    })
+    .filter(function (ev) { return ev.id && ev.name; });
+}
+
+function sheetById_(sheetId) {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheets().filter(function (s) {
+    return s.getSheetId() === sheetId;
+  })[0] || null;
+}
+
+function getEvent_(id) {
+  const key = String(id || '').trim();
+  if (!key) throw new Error('행사 정보가 없습니다. 행사별 QR 코드로 다시 접속해 주세요.');
+  const ev = listEvents_().filter(function (x) { return x.id === key; })[0];
+  if (!ev) throw new Error('등록되지 않은 행사입니다. QR 코드를 다시 확인해 주세요.');
+  const sheet = sheetById_(ev.sheetId);
+  if (!sheet) throw new Error('"' + ev.name + '" 행사의 시트를 찾을 수 없습니다. 시트가 삭제되었는지 확인해 주세요.');
+  ev.sheet = sheet;
+  return ev;
+}
+
+function publicEvent_(id) {
+  const ev = getEvent_(id);
+  return { ok: true, event: { id: ev.id, name: ev.name } };
+}
+
+function listEventsWithCounts_() {
+  return listEvents_().reverse().map(function (ev) {
+    const sheet = sheetById_(ev.sheetId);
+    const out = { id: ev.id, name: ev.name, createdAt: ev.createdAt, sheetName: sheet ? sheet.getName() : '(시트 없음)' };
+    if (sheet) {
+      try {
+        const s = summarize_(openTable_(sheet).rows);
+        out.reservedTotal = s.reservedTotal;
+        out.attended = s.attended;
+      } catch (err) {
+        out.error = err.message;
+      }
+    }
+    return out;
+  });
+}
+
+function createEvent_(rawName) {
+  const name = String(rawName || '').trim().replace(/\s+/g, ' ');
+  if (!name || name.length > 50) throw new Error('행사 이름을 1~50자로 입력해 주세요.');
+  if (listEvents_().some(function (ev) { return ev.name === name; })) {
+    throw new Error('같은 이름의 행사가 이미 있습니다. 이름에 날짜 등을 붙여 구분해 주세요.');
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.insertSheet(uniqueSheetName_(name), ss.getSheets().length);
+  sheet.getRange(1, 1, 1, FIELDS.length).setValues([FIELDS.map(function (f) { return f.header; })]);
+  formatEventSheet_(sheet, openTable_(sheet).cols);
+
+  const id = newEventId_();
+  const registry = registrySheet_();
+  registry.getRange(registry.getLastRow() + 1, 1, 1, REGISTRY_HEADERS.length)
+    .setValues([[id, name, sheet.getSheetId(), now_()]]);
+  writeSummarySheet_();
+  return { id: id, name: name, sheetName: sheet.getName() };
+}
+
+function uniqueSheetName_(name) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const base = name.replace(/[\[\]\*\?\/\\:]/g, ' ').trim().slice(0, 90) || '행사';
+  let candidate = base;
+  for (let i = 2; ss.getSheetByName(candidate); i++) candidate = base + ' (' + i + ')';
+  return candidate;
+}
+
+function newEventId_() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const used = listEvents_().map(function (ev) { return ev.id; });
+  let id;
+  do {
+    id = chars.charAt(Math.floor(Math.random() * 23)); // 첫 글자는 영문 (숫자로 인식되지 않게)
+    for (let i = 0; i < 5; i++) id += chars.charAt(Math.floor(Math.random() * chars.length));
+  } while (used.indexOf(id) >= 0);
+  return id;
+}
+
+// ================================================================ 방문자 동작
+
+/** QR 1: 예약자 체크인. 명단에 있으면 방문 처리, 없으면 현장방문 + 확인필요로 추가. */
+function checkIn_(ev, body) {
   const input = validateInput_(body);
-  const table = openTable_();
+  const table = openTable_(ev.sheet);
   const match = findByPhone_(table.rows, input.phone);
   if (match) return markVisited_(table, match, input, 'QR체크인');
 
   const hasSameName = table.rows.some(function (r) {
-    return r.type === TYPE.PRE && normName_(r.name) === normName_(input.name);
+    return r.visit === VISIT.RESERVED && normName_(r.name) === normName_(input.name);
   });
   const time = now_();
   appendRow_(table, {
     name: input.name,
     phone: formatPhone_(input.phone),
-    org: '',
-    type: TYPE.OFF,
+    birth: input.birth,
+    gender: input.gender,
+    age: input.age,
+    visit: VISIT.WALKIN,
     status: STATUS.IN,
     time: time,
     source: 'QR체크인',
-    memo: hasSameName ? '확인필요: 같은 이름의 사전등록자 있음(연락처 다름)' : '확인필요: 명단에 없음',
+    memo: CHECK_NEEDED + ': ' + (hasSameName ? '같은 이름의 예약자 있음(연락처 다름)' : '예약 명단에 없음'),
   });
-  return { ok: true, result: 'not_on_list', name: input.name, type: TYPE.OFF, time: time, no: countVisited_(table) + 1 };
+  return { ok: true, result: 'not_on_list', name: input.name, type: CHECK_NEEDED, time: time, no: countVisited_(table) + 1 };
 }
 
-/** QR 2: 현장 등록. 이미 명단에 있으면 그 행을 체크인, 아니면 '현장등록'으로 추가. */
-function walkIn_(body) {
+/** QR 2: 현장방문 등록. 이미 명단에 있으면 그 행을 체크인, 아니면 현장방문으로 추가. */
+function walkIn_(ev, body) {
   const input = validateInput_(body);
-  const table = openTable_();
+  if (!input.channel) throw new Error('어떻게 알고 오셨는지 선택해 주세요.');
+  const table = openTable_(ev.sheet);
   const match = findByPhone_(table.rows, input.phone);
-  if (match) return markVisited_(table, match, input, '현장등록QR');
+  if (match) return markVisited_(table, match, input, '현장방문QR');
 
   const time = now_();
   appendRow_(table, {
     name: input.name,
     phone: formatPhone_(input.phone),
-    org: input.org,
-    type: TYPE.WALKIN,
+    birth: input.birth,
+    gender: input.gender,
+    age: input.age,
+    visit: VISIT.WALKIN,
     status: STATUS.IN,
     time: time,
-    source: '현장등록QR',
-    memo: '',
+    source: '현장방문QR',
     channel: input.channel,
+    memo: '',
   });
-  return { ok: true, result: 'registered', name: input.name, type: TYPE.WALKIN, time: time, no: countVisited_(table) + 1 };
+  return { ok: true, result: 'registered', name: input.name, type: VISIT.WALKIN, time: time, no: countVisited_(table) + 1 };
 }
 
 function markVisited_(table, row, input, source) {
   if (row.status === STATUS.IN) {
-    return { ok: true, result: 'already', name: input.name, type: row.type, time: row.time };
+    return { ok: true, result: 'already', name: input.name, type: row.visit, time: row.time };
   }
   const notes = row.memo ? [row.memo] : [];
   if (normName_(row.name) !== normName_(input.name)) notes.push('입력 이름 다름: ' + input.name);
   if (row.status === STATUS.NOSHOW) notes.push('노쇼 확정 후 입장');
 
   const changes = {
-    type: row.type || TYPE.PRE,
+    visit: row.visit,
     status: STATUS.IN,
     time: now_(),
     source: source,
     memo: notes.join(' / '),
   };
-  if (input.org && !row.org) changes.org = input.org;
+  // 예약 명단에 비어 있던 정보는 방문자가 입력한 값으로 채움
+  if (!row.birth && input.birth) changes.birth = input.birth;
+  if (!row.gender && input.gender) changes.gender = input.gender;
+  const age = ageFromBirth_(changes.birth || row.birth);
+  if (age !== '') changes.age = age;
   if (input.channel && !row.channel) changes.channel = input.channel;
   updateRow_(table, row.rowNum, changes);
-  return { ok: true, result: 'checked_in', name: input.name, type: changes.type, time: changes.time, no: countVisited_(table) };
+  return { ok: true, result: 'checked_in', name: input.name, type: row.visit, time: changes.time, no: countVisited_(table) };
 }
 
 /** 지금까지 입장한 인원 수 (입장 번호로 사용) */
@@ -145,12 +275,12 @@ function countVisited_(table) {
   return table.rows.filter(function (r) { return r.status === STATUS.IN; }).length;
 }
 
-// ---------------------------------------------------------------- 관리자 동작
+// ================================================================ 관리자 동작
 
-function setStatus_(body) {
+function setStatus_(ev, body) {
   const allowed = [STATUS.IN, STATUS.NONE, STATUS.NOSHOW];
   if (allowed.indexOf(body.status) < 0) throw new Error('잘못된 상태 값입니다.');
-  const table = openTable_();
+  const table = openTable_(ev.sheet);
   const row = table.rows.filter(function (r) { return r.rowNum === Number(body.row); })[0];
   if (!row || normPhone_(row.phone) !== normPhone_(body.phone)) {
     throw new Error('시트가 바뀌었습니다. 새로고침 후 다시 시도해 주세요.');
@@ -163,12 +293,12 @@ function setStatus_(body) {
   return { ok: true };
 }
 
-/** 행사 종료 후: 사전등록자 중 미방문 → 노쇼 */
-function finalize_() {
-  const table = openTable_();
+/** 행사 종료 후: 예약자 중 미방문 → 노쇼 */
+function finalize_(ev) {
+  const table = openTable_(ev.sheet);
   let count = 0;
   table.rows.forEach(function (r) {
-    if (r.type === TYPE.PRE && r.status === STATUS.NONE) {
+    if (r.visit === VISIT.RESERVED && r.status === STATUS.NONE) {
       updateRow_(table, r.rowNum, { status: STATUS.NOSHOW });
       count++;
     }
@@ -181,15 +311,18 @@ function finalize_() {
   return { ok: true, noShowMarked: count };
 }
 
-function buildReport_() {
-  const rows = openTable_().rows;
+function buildReport_(ev) {
+  const rows = openTable_(ev.sheet).rows;
   return {
     ok: true,
+    event: { id: ev.id, name: ev.name, sheetName: ev.sheet.getName() },
     summary: summarize_(rows),
     rows: rows.map(function (r) {
       return {
-        row: r.rowNum, name: r.name, phone: formatPhone_(normPhone_(r.phone)) || String(r.phone),
-        org: r.org, type: r.type, status: r.status, time: r.time, source: r.source, memo: r.memo, channel: r.channel,
+        row: r.rowNum, name: r.name, phone: formatPhone_(normPhone_(r.phone)) || r.phone,
+        birth: r.birth, age: r.age, gender: r.gender, visit: r.visit, status: r.status,
+        time: r.time, source: r.source, channel: r.channel, memo: r.memo,
+        needsCheck: r.memo.indexOf(CHECK_NEEDED) === 0,
       };
     }),
     updatedAt: now_(),
@@ -197,26 +330,38 @@ function buildReport_() {
 }
 
 function summarize_(rows) {
-  const pre = rows.filter(function (r) { return r.type === TYPE.PRE; });
-  const preVisited = pre.filter(function (r) { return r.status === STATUS.IN; }).length;
+  const reserved = rows.filter(function (r) { return r.visit === VISIT.RESERVED; });
+  const reservedVisited = reserved.filter(function (r) { return r.status === STATUS.IN; }).length;
+  const attendees = rows.filter(function (r) { return r.status === STATUS.IN; });
+
+  const gender = { '남': 0, '여': 0, '미입력': 0 };
+  const ages = {};
+  AGE_BANDS.concat(['미입력']).forEach(function (b) { ages[b] = 0; });
+  attendees.forEach(function (r) {
+    gender[r.gender || '미입력']++;
+    ages[ageBand_(r.age) || '미입력']++;
+  });
+
   return {
-    preTotal: pre.length,
-    preVisited: preVisited,
-    noShow: pre.length - preVisited,
-    offList: rows.filter(function (r) { return r.type === TYPE.OFF; }).length,
-    walkIn: rows.filter(function (r) { return r.type === TYPE.WALKIN; }).length,
-    attended: rows.filter(function (r) { return r.status === STATUS.IN; }).length,
-    rate: pre.length ? Math.round((preVisited / pre.length) * 1000) / 10 : 0,
+    reservedTotal: reserved.length,
+    reservedVisited: reservedVisited,
+    noShow: reserved.length - reservedVisited,
+    walkIn: rows.filter(function (r) { return r.visit === VISIT.WALKIN && r.status === STATUS.IN; }).length,
+    needCheck: rows.filter(function (r) { return r.memo.indexOf(CHECK_NEEDED) === 0; }).length,
+    attended: attendees.length,
+    rate: reserved.length ? Math.round((reservedVisited / reserved.length) * 1000) / 10 : 0,
+    gender: gender,
+    ages: AGE_BANDS.concat(['미입력']).map(function (b) { return { name: b, count: ages[b] }; }),
     channels: countChannels_(rows),
   };
 }
 
-/** 현장등록자의 유입경로별 인원 ("기타: …" 는 기타로 묶음) */
+/** 현장방문자의 유입경로별 인원 ("기타: …" 는 기타로 묶음) */
 function countChannels_(rows) {
   const counts = {};
   CHANNELS.forEach(function (c) { counts[c] = 0; });
   rows.forEach(function (r) {
-    if (r.type !== TYPE.WALKIN || !r.channel) return;
+    if (r.visit !== VISIT.WALKIN || !r.channel) return;
     const key = r.channel.indexOf('기타') === 0 ? '기타' : r.channel;
     counts[key] = (counts[key] || 0) + 1;
   });
@@ -224,77 +369,95 @@ function countChannels_(rows) {
     .map(function (k) { return { name: k, count: counts[k] }; });
 }
 
-// ---------------------------------------------------------------- 시트 메뉴
+// ================================================================ 시트 메뉴
 
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('체크인 관리')
-    .addItem('초기 설정 (처음 한 번)', 'setup')
+    .addItem('새 행사 만들기', 'menuCreateEvent')
+    .addItem('현재 행사 시트 명단 정리', 'menuTidyCurrentSheet')
+    .addItem('현재 행사 노쇼 확정 (행사 종료 후)', 'menuFinalizeCurrentSheet')
     .addItem('요약 시트 갱신', 'refreshSummary')
-    .addItem('노쇼 확정 (행사 종료 후)', 'finalizeNoShows')
     .addSeparator()
+    .addItem('초기 설정', 'setup')
     .addItem('관리자 키 보기', 'showAdminKey')
     .addItem('관리자 키 새로 만들기', 'resetAdminKey')
     .addToUi();
 }
 
+/** 처음 한 번: 행사목록 시트와 관리자 키 만들기 */
 function setup() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.getSheets()[0];
-    if (sheet.getLastRow() > 0) sheet.setName(SHEET_NAME);
-    else sheet = ss.insertSheet(SHEET_NAME);
-  }
-
-  // 헤더가 없고 첫 행부터 데이터(A: 이름, B: 연락처)인 경우 헤더 행 삽입
-  if (sheet.getLastRow() > 0) {
-    const first = sheet.getRange(1, 1, 1, Math.max(2, sheet.getLastColumn())).getValues()[0];
-    if (!findColumn_(first, 'phone') && normPhone_(first[1]).length >= 9) {
-      sheet.insertRowBefore(1);
-      sheet.getRange(1, 1, 1, 2).setValues([['이름', '연락처']]);
-    }
-  }
-  if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, 2).setValues([['이름', '연락처']]);
-
-  const table = openTable_(sheet);
-  const cols = table.cols;
-
-  // 기존 행 정리: 연락처 형식 통일, 빈 구분/상태 채우기
-  table.rows.forEach(function (r) {
-    const changes = {};
-    const formatted = formatPhone_(normPhone_(r.phone));
-    if (formatted && formatted !== String(r.rawPhone)) changes.phone = formatted;
-    if (!r.rawType) changes.type = TYPE.PRE;
-    if (!r.rawStatus) changes.status = STATUS.NONE;
-    if (Object.keys(changes).length) updateRow_(table, r.rowNum, changes);
-  });
-
-  sheet.getRange(1, cols.phone + 1, sheet.getMaxRows(), 1).setNumberFormat('@');
-  sheet.setFrozenRows(1);
-  sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold').setBackground('#eef1f4');
-  applyHighlightRules_(sheet, cols);
-
+  registrySheet_();
   const key = getOrCreateAdminKey_();
   writeSummarySheet_();
   SpreadsheetApp.getUi().alert(
     '초기 설정 완료\n\n' +
-    '명단 ' + table.rows.length + '명을 확인했습니다.\n\n' +
-    '관리자 키: ' + key + '\n(관리 페이지 로그인에 사용합니다. 메뉴 > 관리자 키 보기 에서 다시 확인할 수 있습니다.)\n\n' +
-    '다음 단계: 배포 > 새 배포 > 웹 앱 (액세스 권한: 모든 사용자)'
+    '관리자 키: ' + key + '\n(관리 페이지 로그인에 사용합니다. 메뉴 > 체크인 관리 > 관리자 키 보기 에서 다시 확인할 수 있습니다.)\n\n' +
+    '다음 단계\n' +
+    '1) 배포 > 새 배포 > 웹 앱 (액세스 권한: 모든 사용자) → URL 을 config.js 에 입력\n' +
+    '2) 관리 페이지 또는 메뉴 > 체크인 관리 > 새 행사 만들기'
   );
+}
+
+function menuCreateEvent() {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt('새 행사 만들기', '행사 이름을 입력하세요 (예: 2027 신년 설명회 1/10)', ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const ev = withLock_(function () { return createEvent_(res.getResponseText()); });
+  SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ev.sheetName).activate();
+  ui.alert(
+    '"' + ev.name + '" 행사를 만들었습니다.\n\n' +
+    '· 시트: ' + ev.sheetName + '\n· 행사ID: ' + ev.id + '\n\n' +
+    '예약 명단이 있으면 이 시트 2행부터 이름 / 연락처 (생년월일 / 성별은 있으면) 를 붙여넣고\n' +
+    '메뉴 > 체크인 관리 > 현재 행사 시트 명단 정리 를 실행하세요.\n\n' +
+    'QR 코드는 관리 페이지에서 이 행사를 고르면 나옵니다.'
+  );
+}
+
+function menuTidyCurrentSheet() {
+  const ui = SpreadsheetApp.getUi();
+  const ev = eventOfActiveSheet_();
+  const count = withLock_(function () { return tidySheet_(ev.sheet); });
+  ui.alert('"' + ev.name + '" 명단 ' + count + '명을 정리했습니다.\n(연락처 형식 통일, 생년월일 → 나이 계산, 빈 방문형태는 "예약", 빈 상태는 "미방문")');
+}
+
+function menuFinalizeCurrentSheet() {
+  const ui = SpreadsheetApp.getUi();
+  const ev = eventOfActiveSheet_();
+  const answer = ui.alert('노쇼 확정', '"' + ev.name + '" 예약자 중 아직 방문하지 않은 사람을 모두 "노쇼"로 표시합니다. 진행할까요?', ui.ButtonSet.YES_NO);
+  if (answer !== ui.Button.YES) return;
+  const result = withLock_(function () { return finalize_(ev); });
+  ui.alert(result.noShowMarked + '명을 노쇼로 표시했습니다. "요약" 시트를 확인하세요.');
+}
+
+function eventOfActiveSheet_() {
+  const active = SpreadsheetApp.getActiveSheet();
+  const ev = listEvents_().filter(function (x) { return x.sheetId === active.getSheetId(); })[0];
+  if (!ev) throw new Error('지금 열린 시트는 행사 시트가 아닙니다. 행사 시트 탭을 먼저 선택해 주세요.');
+  ev.sheet = active;
+  return ev;
+}
+
+/** 붙여넣은 예약 명단 정리 */
+function tidySheet_(sheet) {
+  const table = openTable_(sheet);
+  table.rows.forEach(function (r) {
+    const changes = {};
+    const phone = formatPhone_(normPhone_(r.phone));
+    if (phone && phone !== String(r.raw.phone)) changes.phone = phone;
+    if (r.birth && r.birth !== String(r.raw.birth)) changes.birth = r.birth;
+    if (r.gender && r.gender !== String(r.raw.gender)) changes.gender = r.gender;
+    if (r.age !== '' && String(r.age) !== String(r.raw.age)) changes.age = r.age;
+    if (r.visit !== String(r.raw.visit)) changes.visit = r.visit;
+    if (r.status !== String(r.raw.status)) changes.status = r.status;
+    if (Object.keys(changes).length) updateRow_(table, r.rowNum, changes);
+  });
+  formatEventSheet_(sheet, table.cols);
+  return table.rows.length;
 }
 
 function refreshSummary() {
   writeSummarySheet_();
-}
-
-function finalizeNoShows() {
-  const ui = SpreadsheetApp.getUi();
-  const answer = ui.alert('노쇼 확정', '사전등록자 중 아직 방문하지 않은 사람을 모두 "노쇼"로 표시합니다. 진행할까요?', ui.ButtonSet.YES_NO);
-  if (answer !== ui.Button.YES) return;
-  const result = withLock_(finalize_);
-  ui.alert(result.noShowMarked + '명을 노쇼로 표시했습니다. "요약" 시트를 확인하세요.');
 }
 
 function showAdminKey() {
@@ -306,85 +469,91 @@ function resetAdminKey() {
   SpreadsheetApp.getUi().alert('새 관리자 키: ' + getOrCreateAdminKey_() + '\n기존 키로 로그인한 관리 페이지는 다시 로그인해야 합니다.');
 }
 
+/** 요약 시트: 행사별 한 줄씩 */
 function writeSummarySheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(SUMMARY_SHEET_NAME) || ss.insertSheet(SUMMARY_SHEET_NAME);
-  const s = summarize_(openTable_().rows);
+  const sheet = ss.getSheetByName(SUMMARY_SHEET) || ss.insertSheet(SUMMARY_SHEET, 1);
+  const head = ['행사이름', '생성일시', '예약', '예약 실참', '노쇼·미방문', '참석률(%)', '현장방문', '확인필요', '총 실참', '남', '여']
+    .concat(AGE_BANDS).concat(CHANNELS.map(function (c) { return '유입: ' + c; }));
+  const lines = [head];
+  listEvents_().forEach(function (ev) {
+    const s = sheetById_(ev.sheetId);
+    if (!s) return;
+    const sum = summarize_(openTable_(s).rows);
+    lines.push([ev.name, ev.createdAt, sum.reservedTotal, sum.reservedVisited, sum.noShow, sum.rate, sum.walkIn,
+      sum.needCheck, sum.attended, sum.gender['남'], sum.gender['여']]
+      .concat(sum.ages.slice(0, AGE_BANDS.length).map(function (a) { return a.count; }))
+      .concat(sum.channels.slice(0, CHANNELS.length).map(function (c) { return c.count; })));
+  });
   sheet.clear();
-  sheet.getRange(1, 1, 9, 2).setValues([
-    ['항목', '인원'],
-    ['사전등록', s.preTotal],
-    ['사전등록 중 실참', s.preVisited],
-    ['노쇼 / 미방문', s.noShow],
-    ['사전등록 참석률(%)', s.rate],
-    ['명단외 방문 (확인필요)', s.offList],
-    ['현장등록', s.walkIn],
-    ['총 실참 인원', s.attended],
-    ['갱신 시각', now_()],
-  ]);
-  sheet.getRange(1, 1, 1, 2).setFontWeight('bold').setBackground('#eef1f4');
-  const channelRows = [['현장등록 유입경로', '인원']].concat(s.channels.map(function (c) { return [c.name, c.count]; }));
-  sheet.getRange(11, 1, channelRows.length, 2).setValues(channelRows);
-  sheet.getRange(11, 1, 1, 2).setFontWeight('bold').setBackground('#eef1f4');
+  sheet.getRange(1, 1, lines.length, head.length).setValues(lines);
+  sheet.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#eef1f4');
+  sheet.getRange(lines.length + 2, 1).setValue('갱신 시각: ' + now_());
+  sheet.setFrozenRows(1);
   sheet.setColumnWidth(1, 200);
 }
 
-function applyHighlightRules_(sheet, cols) {
-  const lastCol = sheet.getLastColumn();
-  const range = sheet.getRange(2, 1, sheet.getMaxRows() - 1, lastCol);
-  const typeCol = columnLetter_(cols.type + 1);
-  const statusCol = columnLetter_(cols.status + 1);
-  const marker = function (rule) {
+function formatEventSheet_(sheet, cols) {
+  const rows = sheet.getMaxRows();
+  sheet.getRange(1, cols.phone + 1, rows, 1).setNumberFormat('@');
+  sheet.getRange(1, cols.birth + 1, rows, 1).setNumberFormat('@');
+  sheet.getRange(1, cols.time + 1, rows, 1).setNumberFormat('@');
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold').setBackground('#eef1f4');
+  sheet.setColumnWidth(cols.memo + 1, 260);
+
+  const range = sheet.getRange(2, 1, rows - 1, sheet.getLastColumn());
+  const L = function (key) { return '$' + columnLetter_(cols[key] + 1) + '2'; };
+  const ours = ['"' + CHECK_NEEDED + '"', '"' + STATUS.NOSHOW + '"', '"' + STATUS.IN + '"', '"' + VISIT.WALKIN + '"'];
+  const kept = sheet.getConditionalFormatRules().filter(function (rule) {
     const cond = rule.getBooleanCondition();
-    const values = cond ? cond.getCriteriaValues().join('') : '';
-    return values.indexOf('"' + TYPE.OFF + '"') >= 0 || values.indexOf('"' + STATUS.NOSHOW + '"') >= 0 ||
-      values.indexOf('"' + STATUS.IN + '"') >= 0 || values.indexOf('"' + TYPE.WALKIN + '"') >= 0;
-  };
-  const kept = sheet.getConditionalFormatRules().filter(function (r) { return !marker(r); });
+    const text = cond ? cond.getCriteriaValues().join('') : '';
+    return !ours.some(function (m) { return text.indexOf(m) >= 0; });
+  });
   const rule = function (formula, color) {
     return SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(formula).setBackground(color).setRanges([range]).build();
   };
   sheet.setConditionalFormatRules(kept.concat([
-    rule('=$' + typeCol + '2="' + TYPE.OFF + '"', '#fff1c2'),
-    rule('=$' + statusCol + '2="' + STATUS.NOSHOW + '"', '#f9d6d5'),
-    rule('=$' + typeCol + '2="' + TYPE.WALKIN + '"', '#dbe8f7'),
-    rule('=$' + statusCol + '2="' + STATUS.IN + '"', '#dcefe2'),
+    rule('=LEFT(' + L('memo') + ',4)="' + CHECK_NEEDED + '"', '#fff1c2'), // 노랑: 확인필요
+    rule('=' + L('status') + '="' + STATUS.NOSHOW + '"', '#f9d6d5'),         // 빨강: 노쇼
+    rule('=' + L('visit') + '="' + VISIT.WALKIN + '"', '#dbe8f7'),          // 파랑: 현장방문
+    rule('=' + L('status') + '="' + STATUS.IN + '"', '#dcefe2'),            // 초록: 예약 방문
   ]));
 }
 
-// ---------------------------------------------------------------- 시트 읽기/쓰기
+// ================================================================ 시트 읽기/쓰기
 
-function openTable_(sheetArg) {
-  const sheet = sheetArg || SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
-  if (!sheet) throw new Error('"' + SHEET_NAME + '" 시트가 없습니다. 시트 메뉴 > 체크인 관리 > 초기 설정을 실행해 주세요.');
+function openTable_(sheet) {
   const cols = ensureColumns_(sheet);
   const lastRow = sheet.getLastRow();
   const width = sheet.getLastColumn();
   const values = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, width).getValues() : [];
   const rows = [];
   values.forEach(function (v, i) {
-    const name = cellText_(v[cols.name]);
-    const phone = cellText_(v[cols.phone]);
+    const get = function (key) { return v[cols[key]]; };
+    const name = cellText_(get('name'));
+    const phone = cellText_(get('phone'));
     if (!name && !phone) return;
-    const rawType = cellText_(v[cols.type]);
-    const rawStatus = cellText_(v[cols.status]);
+    const birth = normBirth_(get('birth'));
+    const ageCell = cellText_(get('age'));
+    const age = birth ? ageFromBirth_(birth) : (/^\d{1,3}$/.test(ageCell) ? Number(ageCell) : '');
     rows.push({
       rowNum: i + 2,
       name: name,
       phone: phone,
-      rawPhone: v[cols.phone],
-      org: cellText_(v[cols.org]),
-      rawType: rawType,
-      rawStatus: rawStatus,
-      type: rawType || TYPE.PRE,
-      status: rawStatus || STATUS.NONE,
-      time: cellText_(v[cols.time]),
-      source: cellText_(v[cols.source]),
-      memo: cellText_(v[cols.memo]),
-      channel: cellText_(v[cols.channel]),
+      birth: birth || cellText_(get('birth')),
+      gender: normGender_(get('gender')),
+      age: age,
+      visit: normVisit_(get('visit')),
+      status: cellText_(get('status')) || STATUS.NONE,
+      time: cellText_(get('time')),
+      source: cellText_(get('source')),
+      channel: cellText_(get('channel')),
+      memo: cellText_(get('memo')),
+      raw: { phone: get('phone'), birth: get('birth'), gender: get('gender'), age: get('age'), visit: get('visit'), status: get('status') },
     });
   });
-  return { sheet: sheet, cols: cols, width: width, rows: rows };
+  return { sheet: sheet, cols: cols, rows: rows };
 }
 
 /** 헤더에서 각 열 위치를 찾고, 없는 열은 오른쪽 끝에 추가 */
@@ -393,13 +562,13 @@ function ensureColumns_(sheet) {
   const header = sheet.getRange(1, 1, 1, width).getValues()[0];
   const cols = {};
   FIELDS.forEach(function (f) {
-    const idx = findColumn_(header, f.key);
+    const idx = findColumn_(header, f);
     if (idx) cols[f.key] = idx - 1;
   });
   if (cols.name === undefined || cols.phone === undefined) {
-    throw new Error('명단 시트 1행에 "이름"과 "연락처" 열이 필요합니다. 시트 메뉴 > 체크인 관리 > 초기 설정을 실행해 주세요.');
+    throw new Error('"' + sheet.getName() + '" 시트 1행에 "이름"과 "연락처" 열이 필요합니다.');
   }
-  let next = header.filter(function (h) { return cellText_(h) !== ''; }).length ? sheet.getLastColumn() : 0;
+  let next = sheet.getLastColumn();
   FIELDS.forEach(function (f) {
     if (cols[f.key] !== undefined) return;
     sheet.getRange(1, next + 1).setValue(f.header);
@@ -409,8 +578,7 @@ function ensureColumns_(sheet) {
   return cols;
 }
 
-function findColumn_(headerRow, key) {
-  const field = FIELDS.filter(function (f) { return f.key === key; })[0];
+function findColumn_(headerRow, field) {
   const aliases = field.aliases.map(normHeader_);
   for (let i = 0; i < headerRow.length; i++) {
     if (aliases.indexOf(normHeader_(headerRow[i])) >= 0) return i + 1;
@@ -433,7 +601,9 @@ function appendRow_(table, record) {
   for (let i = 0; i < width; i++) line.push('');
   Object.keys(record).forEach(function (key) { line[table.cols[key]] = record[key]; });
   const rowNum = table.sheet.getLastRow() + 1;
-  table.sheet.getRange(rowNum, table.cols.phone + 1).setNumberFormat('@');
+  ['phone', 'birth', 'time'].forEach(function (key) {
+    table.sheet.getRange(rowNum, table.cols[key] + 1).setNumberFormat('@');
+  });
   table.sheet.getRange(rowNum, 1, 1, width).setValues([line]);
 }
 
@@ -443,16 +613,19 @@ function findByPhone_(rows, phone) {
   return hits.filter(function (r) { return r.status !== STATUS.IN; })[0] || hits[0] || null;
 }
 
-// ---------------------------------------------------------------- 유틸
+// ================================================================ 입력값 / 형식
 
 function validateInput_(body) {
   const name = String(body.name || '').trim().replace(/\s+/g, ' ');
   const phone = normPhone_(body.phone);
-  const org = String(body.org || '').trim().slice(0, 60);
+  const birth = normBirth_(String(body.birth || '').replace(/\D/g, ''));
+  const gender = normGender_(body.gender);
   const channel = String(body.channel || '').trim().slice(0, 50);
   if (!name || name.length > 30) throw new Error('이름을 정확히 입력해 주세요.');
   if (!/^01[016789]\d{7,8}$/.test(phone)) throw new Error('휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)');
-  return { name: name, phone: phone, org: org, channel: channel };
+  if (!birth) throw new Error('생년월일 8자리를 정확히 입력해 주세요. (예: 19900101)');
+  if (!gender) throw new Error('성별을 선택해 주세요.');
+  return { name: name, phone: phone, birth: birth, gender: gender, age: ageFromBirth_(birth), channel: channel };
 }
 
 function normPhone_(value) {
@@ -466,6 +639,61 @@ function formatPhone_(digits) {
   if (/^\d{11}$/.test(digits)) return digits.replace(/(\d{3})(\d{4})(\d{4})/, '$1-$2-$3');
   if (/^\d{10}$/.test(digits)) return digits.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3');
   return '';
+}
+
+/** 생년월일 → 'YYYY-MM-DD' (날짜 셀, 19900101, 1990.01.01, 900101 등). 올바르지 않으면 '' */
+function normBirth_(value) {
+  if (value === null || value === undefined || value === '') return '';
+  let y, m, d;
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    const s = Utilities.formatDate(value, tz_(), 'yyyyMMdd');
+    y = +s.slice(0, 4); m = +s.slice(4, 6); d = +s.slice(6, 8);
+  } else {
+    const digits = String(value).replace(/\D/g, '');
+    if (digits.length === 8) {
+      y = +digits.slice(0, 4); m = +digits.slice(4, 6); d = +digits.slice(6, 8);
+    } else if (digits.length === 6) {
+      const yy = +digits.slice(0, 2);
+      const thisYY = new Date().getFullYear() % 100;
+      y = (yy > thisYY ? 1900 : 2000) + yy; m = +digits.slice(2, 4); d = +digits.slice(4, 6);
+    } else {
+      return '';
+    }
+  }
+  const date = new Date(y, m - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return '';
+  if (y < 1900 || date > new Date()) return '';
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+
+/** 만 나이 */
+function ageFromBirth_(birth) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birth || '');
+  if (!m) return '';
+  const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd').split('-').map(Number);
+  let age = today[0] - Number(m[1]);
+  if (today[1] < Number(m[2]) || (today[1] === Number(m[2]) && today[2] < Number(m[3]))) age--;
+  return age;
+}
+
+function ageBand_(age) {
+  if (age === '' || age === null || age === undefined || isNaN(age)) return '';
+  if (age < 10) return '10세 미만';
+  if (age >= 70) return '70세 이상';
+  return Math.floor(age / 10) * 10 + '대';
+}
+
+function normGender_(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (['남', '남자', '남성', 'm', 'male'].indexOf(v) >= 0) return '남';
+  if (['여', '여자', '여성', 'f', 'female'].indexOf(v) >= 0) return '여';
+  return '';
+}
+
+function normVisit_(value) {
+  const v = String(value || '').replace(/\s+/g, '');
+  if (/현장/.test(v)) return VISIT.WALKIN;
+  return VISIT.RESERVED; // 비어 있거나 '예약', '사전등록' 등은 예약
 }
 
 function normName_(value) {
@@ -502,6 +730,8 @@ function columnLetter_(n) {
   return s;
 }
 
+// ================================================================ 보안 / 공통
+
 function getOrCreateAdminKey_() {
   const props = PropertiesService.getScriptProperties();
   let key = props.getProperty('ADMIN_KEY');
@@ -514,7 +744,7 @@ function getOrCreateAdminKey_() {
 
 function requireAdmin_(key) {
   const stored = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
-  if (!stored) throw new Error('관리자 키가 아직 없습니다. 시트 메뉴 > 체크인 관리 > 초기 설정을 실행해 주세요.');
+  if (!stored) throw new Error('관리자 키가 아직 없습니다. Apps Script 에서 setup 을 실행해 주세요.');
   if (String(key || '') !== stored) throw new Error('관리자 키가 올바르지 않습니다.');
 }
 

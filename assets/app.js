@@ -1,6 +1,7 @@
-/* 공용: API 호출, 연락처 형식, 방문자 폼 */
+/* 공용: API 호출, 입력 형식, 방문자 폼, 입장 확인 화면 */
 (function () {
   const config = window.APP_CONFIG || {};
+  const eventId = new URLSearchParams(location.search).get('e') || '';
 
   function isConfigured() {
     return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(config.API_URL || '');
@@ -36,6 +37,21 @@
     return d.slice(0, 3) + '-' + d.slice(3, 7) + '-' + d.slice(7);
   }
 
+  function formatBirthInput(value) {
+    const d = String(value).replace(/\D/g, '').slice(0, 8);
+    if (d.length <= 4) return d;
+    if (d.length <= 6) return d.slice(0, 4) + '.' + d.slice(4);
+    return d.slice(0, 4) + '.' + d.slice(4, 6) + '.' + d.slice(6);
+  }
+
+  function isValidBirth(digits) {
+    if (!/^\d{8}$/.test(digits)) return false;
+    const y = +digits.slice(0, 4), m = +digits.slice(4, 6), d = +digits.slice(6, 8);
+    const date = new Date(y, m - 1, d);
+    return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d &&
+      y >= 1900 && date <= new Date();
+  }
+
   function shortTime(value) {
     const m = /(\d{1,2}):(\d{2})/.exec(value || '');
     return m ? m[1].padStart(2, '0') + ':' + m[2] : '';
@@ -54,23 +70,23 @@
   const ICONS = {
     ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6.5v7"/><path d="M12 17.5v.01"/></svg>',
-    err: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>',
   };
 
+  function setEventName(name) {
+    document.querySelectorAll('[data-event-name]').forEach(function (el) { el.textContent = name; });
+    document.title = document.title.split(' · ')[0] + ' · ' + name;
+  }
+
   function applyCommonText() {
-    document.querySelectorAll('[data-event-name]').forEach(function (el) {
-      el.textContent = config.EVENT_NAME || '행사';
-    });
     document.querySelectorAll('[data-privacy]').forEach(function (el) {
       el.textContent = config.PRIVACY_TEXT || '[필수] 개인정보 수집·이용에 동의합니다.';
     });
-    if (config.EVENT_NAME) document.title = document.title + ' · ' + config.EVENT_NAME;
   }
 
   /**
-   * 방문자 폼 (체크인 / 현장등록 공용)
+   * 방문자 폼 (체크인 / 현장방문 공용)
    * opts.action: 'checkin' | 'walkin'
-   * opts.results: { [resultCode]: { tone, title, body } }
+   * opts.results: { [resultCode]: { tone, label, title, note } }
    */
   function mountVisitorForm(opts) {
     applyCommonText();
@@ -80,19 +96,39 @@
     const submit = form.querySelector('button[type="submit"]');
     const submitLabel = submit.textContent;
     const phone = form.elements.phone;
+    const birth = form.elements.birth;
+    const passStore = 'checkin_last_pass_' + eventId;
 
-    if (!isConfigured()) {
-      const banner = document.createElement('div');
-      banner.className = 'setup-banner';
-      banner.textContent = '설정 필요: config.js 의 API_URL 에 Apps Script 웹 앱 주소를 입력해 주세요.';
-      formView.prepend(banner);
-    }
-
-    phone.addEventListener('input', function () {
-      phone.value = formatPhoneInput(phone.value);
+    // 행사 링크 유지 (체크인 ↔ 현장방문 이동 시)
+    document.querySelectorAll('a[data-keep-event]').forEach(function (a) {
+      if (eventId) a.href = a.getAttribute('href') + '?e=' + encodeURIComponent(eventId);
     });
 
-    // 현장등록: "어떻게 알고 오셨나요?" — 기타 선택 시 직접 입력칸 표시
+    function banner(msg) {
+      const el = document.createElement('div');
+      el.className = 'setup-banner';
+      el.textContent = msg;
+      formView.prepend(el);
+    }
+
+    if (!isConfigured()) banner('설정 필요: config.js 의 API_URL 에 Apps Script 웹 앱 주소를 입력해 주세요.');
+
+    if (!eventId) {
+      banner('행사 정보가 없는 주소입니다. 행사장에 있는 QR 코드를 다시 찍어 주세요.');
+      submit.disabled = true;
+    } else {
+      api({ action: 'event', e: eventId })
+        .then(function (data) { setEventName(data.event.name); })
+        .catch(function (err) {
+          banner(err.message);
+          submit.disabled = true;
+        });
+    }
+
+    phone.addEventListener('input', function () { phone.value = formatPhoneInput(phone.value); });
+    birth.addEventListener('input', function () { birth.value = formatBirthInput(birth.value); });
+
+    // 현장방문: "어떻게 알고 오셨나요?" — 기타 선택 시 직접 입력칸 표시
     const channel = form.elements.channel;
     const otherWrap = document.getElementById('channel-other');
     function syncOther() {
@@ -116,8 +152,12 @@
       showError('');
       const name = form.elements.name.value.trim();
       const digits = phone.value.replace(/\D/g, '');
+      const birthDigits = birth.value.replace(/\D/g, '');
+      const gender = form.elements.gender.value;
       if (!name) return showError('이름을 입력해 주세요.');
       if (!/^01[016789]\d{7,8}$/.test(digits)) return showError('휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)');
+      if (!isValidBirth(birthDigits)) return showError('생년월일 8자리를 정확히 입력해 주세요. (예: 19900101)');
+      if (!gender) return showError('성별을 선택해 주세요.');
       let channelValue = '';
       if (channel) {
         if (!channel.value) return showError('어떻게 알고 오셨는지 선택해 주세요.');
@@ -133,11 +173,10 @@
       submit.disabled = true;
       submit.textContent = '확인 중…';
       try {
-        const payload = { action: opts.action, name: name, phone: digits };
-        if (form.elements.org) payload.org = form.elements.org.value.trim();
+        const payload = { action: opts.action, e: eventId, name: name, phone: digits, birth: birthDigits, gender: gender };
         if (channel) payload.channel = channelValue;
         const data = await api(payload);
-        showResult(opts.results[data.result] || { tone: 'ok', title: '완료되었습니다', body: '' }, data);
+        showResult(opts.results[data.result] || { tone: 'ok', label: '완료', title: '운영진에게 이 화면을 보여주세요' }, data);
       } catch (err) {
         showError(err.message);
       } finally {
@@ -152,15 +191,15 @@
         name: data.name, type: data.type || '', time: data.time || '', no: data.no || '',
         phone: maskPhone(phone.value), date: today(),
       };
-      try { localStorage.setItem(PASS_STORE, JSON.stringify(pass)); } catch (e) { /* 저장 실패는 무시 */ }
+      try { localStorage.setItem(passStore, JSON.stringify(pass)); } catch (e) { /* 저장 실패는 무시 */ }
       form.reset();
       showPass(pass);
     }
 
     // 같은 휴대폰으로 다시 열었을 때 오늘의 확인증 다시 보기
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(PASS_STORE) || 'null'); } catch (e) { saved = null; }
-    if (saved && saved.date === today()) {
+    try { saved = JSON.parse(localStorage.getItem(passStore) || 'null'); } catch (e) { saved = null; }
+    if (eventId && saved && saved.date === today()) {
       const again = document.createElement('button');
       again.type = 'button';
       again.className = 'btn block reopen';
@@ -169,8 +208,6 @@
       formView.after(again);
     }
   }
-
-  const PASS_STORE = 'checkin_last_pass';
 
   function today() {
     const d = new Date();
@@ -191,6 +228,7 @@
   function showPass(p) {
     const old = document.getElementById('pass');
     if (old) old.remove();
+    const eventName = (document.querySelector('[data-event-name]') || {}).textContent || '';
     const el = document.createElement('div');
     el.id = 'pass';
     el.className = 'pass ' + p.tone;
@@ -201,7 +239,7 @@
     if (p.no) meta.push('<span>입장 No. ' + escapeHtml(p.no) + '</span>');
     if (p.phone) meta.push('<span>' + escapeHtml(p.phone) + '</span>');
     el.innerHTML =
-      '<div class="pass-top">' + escapeHtml(config.EVENT_NAME || '') + '</div>' +
+      '<div class="pass-top">' + escapeHtml(eventName) + '</div>' +
       '<div class="pass-body">' +
         '<div class="pass-icon">' + ICONS[p.tone === 'warn' ? 'warn' : 'ok'] + '</div>' +
         '<div class="pass-label">' + escapeHtml(p.label) + '</div>' +
@@ -232,7 +270,6 @@
     config: config,
     api: api,
     isConfigured: isConfigured,
-    formatPhoneInput: formatPhoneInput,
     shortTime: shortTime,
     escapeHtml: escapeHtml,
     applyCommonText: applyCommonText,

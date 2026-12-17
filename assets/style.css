@@ -46,6 +46,16 @@ a { color: var(--accent); }
 .field select option { color: var(--ink); }
 .field input:focus, .field select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 
+.seg { border: 0; padding: 0; margin: 0 0 16px; display: flex; gap: 8px; }
+.seg legend { font-size: 14px; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.seg label { flex: 1; position: relative; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span {
+  display: flex; align-items: center; justify-content: center; height: 50px; font-size: 17px; font-weight: 600;
+  border: 1px solid #c9d0d7; border-radius: 10px; background: #fff; color: var(--ink);
+}
+.seg input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--muted); margin: 4px 0 18px; cursor: pointer; }
 .consent input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
 
@@ -88,6 +98,29 @@ a { color: var(--accent); }
 
 .login { max-width: 380px; margin: 60px auto; }
 
+.event-pick { min-width: 0; }
+.event-pick .eyebrow { display: block; }
+.event-pick select {
+  display: block; max-width: 100%; font: inherit; font-size: 22px; font-weight: 700; color: var(--ink);
+  border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 2px 4px; margin: 0 0 2px -5px; cursor: pointer;
+}
+.event-pick select:hover { border-color: var(--line); background: #fff; }
+
+.breakdowns { display: flex; flex-direction: column; gap: 8px; margin: -6px 0 18px; }
+.breakdown { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.breakdown-title { color: var(--muted); font-weight: 600; min-width: 112px; }
+.pill { padding: 4px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+.pill b { font-variant-numeric: tabular-nums; margin-left: 2px; }
+
+.empty-state { text-align: center; padding: 40px 24px; }
+.empty-state h2 { margin: 0 0 8px; font-size: 20px; }
+.empty-state p { margin: 0 0 18px; color: var(--muted); }
+
+dialog { border: 0; border-radius: var(--radius); padding: 24px 22px; width: min(420px, calc(100vw - 32px)); box-shadow: 0 18px 50px rgba(15, 25, 35, 0.25); }
+dialog::backdrop { background: rgba(15, 25, 35, 0.45); }
+dialog h2 { margin: 0 0 6px; font-size: 20px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
 .tabs button {
   border: 0; background: none; font: inherit; font-weight: 600; color: var(--muted);
@@ -105,10 +138,6 @@ a { color: var(--accent); }
 .stat.warn .value { color: var(--warn); }
 .stat.info .value { color: var(--info); }
 
-.channels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -6px 0 18px; font-size: 13px; }
-.channels-title { color: var(--muted); font-weight: 600; margin-right: 4px; }
-.channel { padding: 4px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
-.channel b { font-variant-numeric: tabular-nums; margin-left: 2px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
@@ -132,9 +161,9 @@ tr:last-child td { border-bottom: 0; }
 .badge.방문 { background: var(--ok-bg); color: var(--ok); }
 .badge.미방문 { background: #eef0f2; color: var(--muted); }
 .badge.노쇼 { background: var(--err-bg); color: var(--err); }
-.badge.사전등록 { background: #eef0f2; color: var(--ink); }
-.badge.명단외 { background: var(--warn-bg); color: var(--warn); }
-.badge.현장등록 { background: var(--info-bg); color: var(--info); }
+.badge.예약 { background: #eef0f2; color: var(--ink); }
+.badge.현장방문 { background: var(--info-bg); color: var(--info); }
+tr.needs-check td { background: #fffaea; }
 
 .notice { margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
 .notice.err { background: var(--err-bg); color: var(--err); }

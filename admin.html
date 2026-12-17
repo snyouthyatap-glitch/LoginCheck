@@ -12,7 +12,7 @@
   <main id="login" class="shell login">
     <header class="event">
       <p class="eyebrow">관리자</p>
-      <h1 data-event-name>행사</h1>
+      <h1 data-site-name>행사 체크인</h1>
     </header>
     <form id="login-form" class="card" novalidate>
       <label class="field">
@@ -28,11 +28,13 @@
   <!-- 대시보드 -->
   <main id="app" class="admin" hidden>
     <header class="admin-head">
-      <div>
-        <h1 data-event-name>행사</h1>
-        <div class="meta" id="updated">불러오는 중…</div>
+      <div class="event-pick">
+        <label for="event-select" class="eyebrow" data-site-name>행사 체크인</label>
+        <select id="event-select"></select>
+        <div class="meta" id="updated"></div>
       </div>
       <div class="actions">
+        <button class="btn primary" id="new-event" type="button">새 행사</button>
         <button class="btn" id="refresh" type="button">새로고침</button>
         <button class="btn" id="export" type="button">CSV 내려받기</button>
         <button class="btn danger" id="finalize" type="button">노쇼 확정</button>
@@ -40,62 +42,90 @@
       </div>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button type="button" role="tab" aria-selected="true" data-tab="dashboard">출결 현황</button>
-      <button type="button" role="tab" aria-selected="false" data-tab="qr">QR 코드</button>
-    </nav>
+    <div id="notice" class="notice" hidden></div>
 
-    <section id="view-dashboard">
-      <div id="notice" class="notice" hidden></div>
-      <div class="stats" id="stats"></div>
-      <div class="channels" id="channels"></div>
-      <div class="toolbar">
-        <div class="chips" id="filters"></div>
-        <input class="search" id="search" type="search" placeholder="이름·연락처·소속 검색">
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>이름</th><th>연락처</th><th>소속</th><th>유입경로</th><th>구분</th><th>상태</th><th>체크인</th><th>메모</th><th></th>
-            </tr>
-          </thead>
-          <tbody id="rows"></tbody>
-        </table>
-      </div>
+    <section id="no-events" class="card empty-state" hidden>
+      <h2>아직 만든 행사가 없습니다</h2>
+      <p>새 행사를 만들면 구글 시트에 그 행사 전용 시트가 생기고, 행사별 QR 코드가 만들어집니다.</p>
+      <button class="btn primary" type="button" data-open-new>새 행사 만들기</button>
     </section>
 
-    <section id="view-qr" hidden>
-      <p class="no-print hint" style="text-align:left;margin:0 0 14px">
-        아래 QR을 인쇄해 입구에 붙여 두세요. 인쇄 버튼을 누르면 QR마다 한 페이지씩 출력됩니다.
-      </p>
-      <div class="qr-grid">
-        <article class="qr-card">
-          <p class="event-name" data-event-name>행사</p>
-          <h2>사전 등록자 체크인</h2>
-          <p class="desc">카메라로 QR을 찍고 이름과 연락처를 입력해 주세요</p>
-          <div class="qr" id="qr-checkin"></div>
-          <p class="url" id="url-checkin"></p>
-          <div class="row">
-            <button class="btn small" type="button" data-download="checkin">이미지 저장</button>
-          </div>
-        </article>
-        <article class="qr-card">
-          <p class="event-name" data-event-name>행사</p>
-          <h2>현장 등록</h2>
-          <p class="desc">사전 등록을 하지 않으신 분은 QR을 찍고 등록해 주세요</p>
-          <div class="qr" id="qr-walkin"></div>
-          <p class="url" id="url-walkin"></p>
-          <div class="row">
-            <button class="btn small" type="button" data-download="walkin">이미지 저장</button>
-          </div>
-        </article>
-      </div>
-      <div class="no-print" style="margin-top:16px">
-        <button class="btn primary" type="button" onclick="window.print()">QR 인쇄</button>
-      </div>
-    </section>
+    <div id="event-view" hidden>
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="true" data-tab="dashboard">출결 현황</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="qr">QR 코드</button>
+      </nav>
+
+      <section id="view-dashboard">
+        <div class="stats" id="stats"></div>
+        <div class="breakdowns" id="breakdowns"></div>
+        <div class="toolbar">
+          <div class="chips" id="filters"></div>
+          <input class="search" id="search" type="search" placeholder="이름·연락처 검색">
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>이름</th><th>연락처</th><th>생년월일</th><th>나이</th><th>성별</th><th>방문형태</th>
+                <th>상태</th><th>체크인</th><th>유입경로</th><th>메모</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" style="text-align:left" id="sheet-hint"></p>
+      </section>
+
+      <section id="view-qr" hidden>
+        <p class="no-print hint" style="text-align:left;margin:0 0 14px">
+          이 행사 전용 QR 코드입니다. 다른 행사에서는 그 행사를 선택해 새로 인쇄하세요. 인쇄하면 QR마다 한 페이지씩 출력됩니다.
+        </p>
+        <div class="qr-grid">
+          <article class="qr-card">
+            <p class="event-name" data-current-event></p>
+            <h2>예약자 체크인</h2>
+            <p class="desc">카메라로 QR을 찍고 정보를 입력한 뒤<br>화면을 운영진에게 보여주세요</p>
+            <div class="qr" id="qr-checkin"></div>
+            <p class="url" id="url-checkin"></p>
+            <div class="row">
+              <button class="btn small" type="button" data-download="checkin">이미지 저장</button>
+            </div>
+          </article>
+          <article class="qr-card">
+            <p class="event-name" data-current-event></p>
+            <h2>현장방문 등록</h2>
+            <p class="desc">예약하지 않으신 분은 QR을 찍고 등록한 뒤<br>화면을 운영진에게 보여주세요</p>
+            <div class="qr" id="qr-walkin"></div>
+            <p class="url" id="url-walkin"></p>
+            <div class="row">
+              <button class="btn small" type="button" data-download="walkin">이미지 저장</button>
+            </div>
+          </article>
+        </div>
+        <div class="no-print" style="margin-top:16px">
+          <button class="btn primary" type="button" onclick="window.print()">QR 인쇄</button>
+        </div>
+      </section>
+    </div>
   </main>
+
+  <!-- 새 행사 만들기 -->
+  <dialog id="new-dialog">
+    <form id="new-form" method="dialog" novalidate>
+      <h2>새 행사 만들기</h2>
+      <p class="hint" style="text-align:left;margin:0 0 14px">구글 시트에 이 이름으로 새 시트가 생깁니다.</p>
+      <label class="field">
+        <span>행사 이름</span>
+        <input name="name" maxlength="50" placeholder="예: 2027 신년 설명회 1/10" required>
+      </label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="new-cancel">취소</button>
+        <button class="btn primary" type="submit">만들기</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="config.js"></script>
   <script src="assets/app.js"></script>

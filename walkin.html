@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>현장 등록</title>
+  <title>현장방문 등록</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
   <main class="shell">
     <header class="event">
-      <p class="eyebrow">현장 등록</p>
-      <h1 data-event-name>행사</h1>
+      <p class="eyebrow">현장방문 등록</p>
+      <h1 data-event-name>&nbsp;</h1>
     </header>
 
     <section id="form-view" class="card">
@@ -25,9 +25,14 @@
           <input name="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="010-0000-0000" required>
         </label>
         <label class="field">
-          <span>소속 <small>(선택)</small></span>
-          <input name="org" autocomplete="organization" maxlength="60">
+          <span>생년월일 <small>(8자리)</small></span>
+          <input name="birth" inputmode="numeric" autocomplete="bday" placeholder="예: 19900101" maxlength="10" required>
         </label>
+        <fieldset class="field seg">
+          <legend>성별</legend>
+          <label><input type="radio" name="gender" value="남"><span>남</span></label>
+          <label><input type="radio" name="gender" value="여"><span>여</span></label>
+        </fieldset>
         <label class="field">
           <span>어떻게 알고 오셨나요?</span>
           <select name="channel" required>
@@ -50,9 +55,8 @@
         <p class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn primary block">등록하기</button>
       </form>
-      <p class="hint">사전 등록하셨다면 <a href="index.html">체크인</a> 화면을 이용해 주세요.</p>
+      <p class="hint">예약하셨다면 <a href="index.html" data-keep-event>예약자 체크인</a> 화면을 이용해 주세요.</p>
     </section>
-
   </main>
 
   <script src="config.js"></script>
@@ -61,7 +65,7 @@
     Checkin.mountVisitorForm({
       action: 'walkin',
       results: {
-        registered: { tone: 'ok', label: '현장등록 완료', title: '운영진에게 이 화면을 보여주세요' },
+        registered: { tone: 'ok', label: '현장방문 등록 완료', title: '운영진에게 이 화면을 보여주세요' },
         checked_in: { tone: 'ok', label: '입장 확인', title: '운영진에게 이 화면을 보여주세요' },
         already: {
           tone: 'dup', label: '이미 입장 처리됨', title: '운영진에게 이 화면을 보여주세요',

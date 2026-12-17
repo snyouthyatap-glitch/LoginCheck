@@ -1,21 +1,34 @@
 (function () {
   const C = window.Checkin;
   const KEY_STORE = 'checkin_admin_key';
+  const EVENT_STORE = 'checkin_admin_event';
   const REFRESH_MS = 20000;
 
   const FILTERS = [
     { id: 'all', label: '전체', test: function () { return true; } },
     { id: 'in', label: '방문', test: function (r) { return r.status === '방문'; } },
-    { id: 'noshow', label: '노쇼·미방문', test: function (r) { return r.type === '사전등록' && r.status !== '방문'; } },
-    { id: 'off', label: '명단외 (확인필요)', test: function (r) { return r.type === '명단외'; } },
-    { id: 'walkin', label: '현장등록', test: function (r) { return r.type === '현장등록'; } },
+    { id: 'noshow', label: '노쇼·미방문', test: function (r) { return r.visit === '예약' && r.status !== '방문'; } },
+    { id: 'reserved', label: '예약', test: function (r) { return r.visit === '예약'; } },
+    { id: 'walkin', label: '현장방문', test: function (r) { return r.visit === '현장방문'; } },
+    { id: 'check', label: '확인필요', test: function (r) { return r.needsCheck; } },
   ];
 
-  const state = { key: localStorage.getItem(KEY_STORE) || '', rows: [], filter: 'all', query: '', timer: null };
+  const state = {
+    key: localStorage.getItem(KEY_STORE) || '',
+    events: [],
+    eventId: new URLSearchParams(location.search).get('e') || localStorage.getItem(EVENT_STORE) || '',
+    event: null,
+    rows: [],
+    filter: 'all',
+    query: '',
+    timer: null,
+  };
   const $ = function (id) { return document.getElementById(id); };
   const esc = C.escapeHtml;
 
-  C.applyCommonText();
+  document.querySelectorAll('[data-site-name]').forEach(function (el) {
+    el.textContent = C.config.SITE_NAME || '행사 체크인';
+  });
 
   // ---------- 로그인 ----------
   const loginForm = $('login-form');
@@ -25,7 +38,7 @@
     err.hidden = true;
     state.key = loginForm.elements.key.value.trim();
     try {
-      await load();
+      await loadEvents();
       localStorage.setItem(KEY_STORE, state.key);
       showApp();
     } catch (ex) {
@@ -36,78 +49,176 @@
 
   $('logout').addEventListener('click', function () {
     localStorage.removeItem(KEY_STORE);
-    location.reload();
+    location.href = location.pathname;
   });
 
   function showApp() {
     $('login').hidden = true;
     $('app').hidden = false;
-    renderQr();
     clearInterval(state.timer);
     state.timer = setInterval(function () {
-      if (!document.hidden) load().catch(showLoadError);
+      if (!document.hidden && state.eventId) loadReport().catch(showError);
     }, REFRESH_MS);
   }
 
-  // ---------- 데이터 ----------
-  async function load() {
-    const data = await C.api({ action: 'list', key: state.key });
+  // ---------- 행사 목록 / 선택 ----------
+  async function loadEvents() {
+    const data = await C.api({ action: 'events', key: state.key });
+    state.events = data.events;
+    renderEventSelect();
+    const exists = state.events.some(function (ev) { return ev.id === state.eventId; });
+    if (!exists) state.eventId = state.events.length ? state.events[0].id : '';
+    await selectEvent(state.eventId).catch(showError);
+  }
+
+  function renderEventSelect() {
+    $('event-select').innerHTML = state.events.map(function (ev) {
+      return '<option value="' + esc(ev.id) + '">' + esc(ev.name) + '</option>';
+    }).join('');
+    $('event-select').hidden = !state.events.length;
+  }
+
+  async function selectEvent(id) {
+    state.eventId = id;
+    $('no-events').hidden = !!id;
+    $('event-view').hidden = !id;
+    $('finalize').disabled = !id;
+    $('export').disabled = !id;
+    $('refresh').disabled = !id;
+    if (!id) {
+      $('updated').textContent = '';
+      return;
+    }
+    $('event-select').value = id;
+    localStorage.setItem(EVENT_STORE, id);
+    history.replaceState(null, '', location.pathname + '?e=' + encodeURIComponent(id));
+    state.filter = 'all';
+    await loadReport();
+    renderQr();
+  }
+
+  $('event-select').addEventListener('change', function (e) {
+    notice('', '');
+    selectEvent(e.target.value).catch(showError);
+  });
+
+  // ---------- 새 행사 ----------
+  const dialog = $('new-dialog');
+  const newForm = $('new-form');
+  function openNew() {
+    newForm.reset();
+    newForm.querySelector('.form-error').hidden = true;
+    dialog.showModal();
+    newForm.elements.name.focus();
+  }
+  $('new-event').addEventListener('click', openNew);
+  document.querySelectorAll('[data-open-new]').forEach(function (b) { b.addEventListener('click', openNew); });
+  $('new-cancel').addEventListener('click', function () { dialog.close(); });
+
+  newForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const err = newForm.querySelector('.form-error');
+    const btn = newForm.querySelector('button[type=submit]');
+    const name = newForm.elements.name.value.trim();
+    if (!name) {
+      err.textContent = '행사 이름을 입력해 주세요.';
+      err.hidden = false;
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await C.api({ action: 'create_event', key: state.key, name: name });
+      dialog.close();
+      const data = await C.api({ action: 'events', key: state.key });
+      state.events = data.events;
+      renderEventSelect();
+      await selectEvent(res.event.id);
+      notice('ok', '"' + res.event.name + '" 행사를 만들었습니다. 예약 명단은 구글 시트의 "' + res.event.sheetName +
+        '" 탭 2행부터 붙여넣으세요. QR 코드 탭에서 이 행사 QR을 인쇄할 수 있습니다.', true);
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---------- 현황 ----------
+  async function loadReport() {
+    const data = await C.api({ action: 'list', key: state.key, e: state.eventId });
+    state.event = data.event;
     state.rows = data.rows;
     renderStats(data.summary);
+    renderBreakdowns(data.summary);
     renderFilters();
     renderRows();
+    document.querySelectorAll('[data-current-event]').forEach(function (el) { el.textContent = data.event.name; });
+    $('sheet-hint').textContent = '구글 시트 탭: ' + data.event.sheetName + ' · 행사ID: ' + data.event.id;
     $('updated').textContent = '마지막 갱신 ' + data.updatedAt + ' · ' + REFRESH_MS / 1000 + '초마다 자동 갱신';
     return data;
   }
 
-  function showLoadError(err) {
+  function showError(err) {
     notice('err', err.message);
   }
 
-  function notice(tone, msg) {
+  function notice(tone, msg, sticky) {
     const el = $('notice');
     el.className = 'notice ' + tone;
     el.textContent = msg;
     el.hidden = !msg;
-    if (tone === 'ok') setTimeout(function () { el.hidden = true; }, 4000);
+    if (tone === 'ok' && !sticky) setTimeout(function () { el.hidden = true; }, 4000);
   }
 
   $('refresh').addEventListener('click', function () {
-    load().then(function () { notice('', ''); }).catch(showLoadError);
+    loadReport().then(function () { notice('', ''); }).catch(showError);
   });
 
   $('finalize').addEventListener('click', async function () {
-    const pending = state.rows.filter(function (r) { return r.type === '사전등록' && r.status === '미방문'; }).length;
-    if (!confirm('사전등록자 중 미방문 ' + pending + '명을 "노쇼"로 확정합니다.\n행사가 끝난 뒤에 실행해 주세요. 진행할까요?')) return;
+    const pending = state.rows.filter(function (r) { return r.visit === '예약' && r.status === '미방문'; }).length;
+    const name = state.event ? state.event.name : '';
+    if (!confirm('"' + name + '" 예약자 중 미방문 ' + pending + '명을 "노쇼"로 확정합니다.\n행사가 끝난 뒤에 실행해 주세요. 진행할까요?')) return;
     try {
-      const res = await C.api({ action: 'finalize', key: state.key });
-      await load();
+      const res = await C.api({ action: 'finalize', key: state.key, e: state.eventId });
+      await loadReport();
       notice('ok', res.noShowMarked + '명을 노쇼로 확정했습니다. 구글 시트의 "요약" 시트에도 반영되었습니다.');
     } catch (err) {
-      showLoadError(err);
+      showError(err);
     }
   });
 
-  // ---------- 렌더링 ----------
   function renderStats(s) {
     const cards = [
-      { label: '사전등록', value: s.preTotal, tone: '' },
-      { label: '사전등록 실참', value: s.preVisited, sub: '참석률 ' + s.rate + '%', tone: 'ok' },
+      { label: '예약', value: s.reservedTotal, tone: '' },
+      { label: '예약 실참', value: s.reservedVisited, sub: '참석률 ' + s.rate + '%', tone: 'ok' },
       { label: '노쇼·미방문', value: s.noShow, tone: 'err' },
-      { label: '명단외 방문', value: s.offList, sub: '확인 필요', tone: 'warn' },
-      { label: '현장등록', value: s.walkIn, tone: 'info' },
+      { label: '현장방문', value: s.walkIn, tone: 'info' },
+      { label: '확인필요', value: s.needCheck, sub: '예약 명단에 없던 체크인', tone: 'warn' },
       { label: '총 실참 인원', value: s.attended, tone: '' },
     ];
     $('stats').innerHTML = cards.map(function (c) {
       return '<div class="stat ' + c.tone + '"><div class="label">' + c.label + '</div>' +
         '<div class="value">' + c.value + '</div>' + (c.sub ? '<div class="sub">' + c.sub + '</div>' : '') + '</div>';
     }).join('');
-    const ch = s.channels || [];
-    $('channels').innerHTML = ch.length
-      ? '<span class="channels-title">현장등록 유입경로</span>' + ch.map(function (c) {
-          return '<span class="channel">' + esc(c.name) + ' <b>' + c.count + '</b></span>';
-        }).join('')
-      : '';
+  }
+
+  function renderBreakdowns(s) {
+    const group = function (title, items) {
+      const shown = items.filter(function (i) { return i.count > 0 || i.always; });
+      if (!shown.length) return '';
+      return '<div class="breakdown"><span class="breakdown-title">' + title + '</span>' +
+        shown.map(function (i) { return '<span class="pill">' + esc(i.name) + ' <b>' + i.count + '</b></span>'; }).join('') +
+        '</div>';
+    };
+    const genders = [
+      { name: '남', count: s.gender['남'], always: true },
+      { name: '여', count: s.gender['여'], always: true },
+      { name: '미입력', count: s.gender['미입력'] },
+    ];
+    $('breakdowns').innerHTML =
+      group('성별 (실참)', genders) +
+      group('연령대 (실참)', s.ages) +
+      group('현장방문 유입경로', s.channels.map(function (c) { return { name: c.name, count: c.count, always: true }; }));
   }
 
   function renderFilters() {
@@ -138,7 +249,6 @@
     return state.rows.filter(f.test).filter(function (r) {
       if (!q) return true;
       return (r.name || '').toLowerCase().indexOf(q) >= 0 ||
-        (r.org || '').toLowerCase().indexOf(q) >= 0 ||
         (qDigits && (r.phone || '').replace(/\D/g, '').indexOf(qDigits) >= 0);
     });
   }
@@ -146,21 +256,25 @@
   function renderRows() {
     const rows = visibleRows();
     if (!rows.length) {
-      $('rows').innerHTML = '<tr><td colspan="9" class="empty">표시할 사람이 없습니다.</td></tr>';
+      const msg = state.rows.length ? '표시할 사람이 없습니다.' :
+        '아직 명단이 비어 있습니다. 예약 명단이 있으면 구글 시트의 이 행사 탭에 붙여넣으세요.';
+      $('rows').innerHTML = '<tr><td colspan="11" class="empty">' + msg + '</td></tr>';
       return;
     }
     $('rows').innerHTML = rows.map(function (r) {
       const action = r.status === '방문'
         ? '<button class="btn small" data-act="미방문" data-row="' + r.row + '">입장 취소</button>'
         : '<button class="btn small primary" data-act="방문" data-row="' + r.row + '">방문 처리</button>';
-      return '<tr>' +
+      return '<tr' + (r.needsCheck ? ' class="needs-check"' : '') + '>' +
         '<td><strong>' + esc(r.name) + '</strong></td>' +
         '<td class="num">' + esc(r.phone) + '</td>' +
-        '<td>' + esc(r.org) + '</td>' +
-        '<td>' + esc(r.channel) + '</td>' +
-        '<td><span class="badge ' + esc(r.type) + '">' + esc(r.type) + '</span></td>' +
+        '<td class="num">' + esc(r.birth) + '</td>' +
+        '<td class="num">' + esc(r.age) + '</td>' +
+        '<td>' + esc(r.gender) + '</td>' +
+        '<td><span class="badge ' + esc(r.visit) + '">' + esc(r.visit) + '</span></td>' +
         '<td><span class="badge ' + esc(r.status) + '">' + esc(r.status) + '</span></td>' +
         '<td class="num">' + esc(C.shortTime(r.time)) + '</td>' +
+        '<td>' + esc(r.channel) + '</td>' +
         '<td class="memo">' + esc(r.memo) + '</td>' +
         '<td>' + action + '</td>' +
         '</tr>';
@@ -176,27 +290,27 @@
     if (status === '미방문' && !confirm(row.name + '님의 입장을 취소할까요?')) return;
     btn.disabled = true;
     try {
-      await C.api({ action: 'set_status', key: state.key, row: row.row, phone: row.phone, status: status });
-      await load();
+      await C.api({ action: 'set_status', key: state.key, e: state.eventId, row: row.row, phone: row.phone, status: status });
+      await loadReport();
     } catch (err) {
-      showLoadError(err);
+      showError(err);
       btn.disabled = false;
     }
   });
 
   // ---------- CSV ----------
   $('export').addEventListener('click', function () {
-    const head = ['이름', '연락처', '소속', '유입경로', '구분', '상태', '체크인시간', '경로', '메모'];
+    const head = ['이름', '연락처', '생년월일', '나이', '성별', '방문형태', '상태', '체크인시간', '경로', '유입경로', '메모'];
     const lines = [head].concat(state.rows.map(function (r) {
-      return [r.name, r.phone, r.org, r.channel, r.type, r.status, r.time, r.source, r.memo];
+      return [r.name, r.phone, r.birth, r.age, r.gender, r.visit, r.status, r.time, r.source, r.channel, r.memo];
     })).map(function (cols) {
       return cols.map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
     });
     // BOM: 엑셀에서 한글이 깨지지 않도록
-    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = '출결현황_' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.download = (state.event ? state.event.name : '출결') + '_' + new Date().toISOString().slice(0, 10) + '.csv';
     a.click();
     URL.revokeObjectURL(a.href);
   });
@@ -213,7 +327,10 @@
   });
 
   function pageUrl(file) {
-    return new URL(file, location.href).href.split('?')[0].split('#')[0];
+    const url = new URL(file, location.href);
+    url.search = '?e=' + encodeURIComponent(state.eventId);
+    url.hash = '';
+    return url.href;
   }
 
   function qrSvg(url) {
@@ -245,7 +362,8 @@
         ctx.drawImage(img, 0, 0, size, size);
         const a = document.createElement('a');
         a.href = canvas.toDataURL('image/png');
-        a.download = 'QR_' + (btn.dataset.download === 'checkin' ? '체크인' : '현장등록') + '.png';
+        a.download = 'QR_' + (state.event ? state.event.name + '_' : '') +
+          (btn.dataset.download === 'checkin' ? '예약자체크인' : '현장방문') + '.png';
         a.click();
       };
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
@@ -254,7 +372,7 @@
 
   // ---------- 시작 ----------
   if (state.key) {
-    load().then(showApp).catch(function () {
+    loadEvents().then(showApp).catch(function () {
       localStorage.removeItem(KEY_STORE);
     });
   }
