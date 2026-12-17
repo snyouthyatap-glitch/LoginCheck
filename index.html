@@ -17,25 +17,12 @@
     <section id="form-view" class="card">
       <form id="form" novalidate>
         <label class="field">
-          <span>이름</span>
+          <span>예약자 성함</span>
           <input name="name" autocomplete="name" maxlength="30" required>
         </label>
         <label class="field">
-          <span>휴대폰 번호</span>
-          <input name="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="010-0000-0000" required>
-        </label>
-        <label class="field">
-          <span>생년월일 <small>(8자리)</small></span>
-          <input name="birth" inputmode="numeric" autocomplete="bday" placeholder="예: 19900101" maxlength="10" required>
-        </label>
-        <fieldset class="field seg">
-          <legend>성별</legend>
-          <label><input type="radio" name="gender" value="남"><span>남</span></label>
-          <label><input type="radio" name="gender" value="여"><span>여</span></label>
-        </fieldset>
-        <label class="consent">
-          <input type="checkbox" name="consent">
-          <span data-privacy></span>
+          <span>연락처 뒷 4자리</span>
+          <input name="phone4" inputmode="numeric" autocomplete="off" placeholder="예: 5678" maxlength="4" required>
         </label>
         <p class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn primary block">체크인</button>
@@ -57,7 +44,7 @@
         },
         not_on_list: {
           tone: 'warn', label: '명단 확인 필요', title: '접수처 운영진에게 이 화면을 보여주세요',
-          note: '예약 명단에서 찾지 못했습니다',
+          note: '예약 명단에서 찾지 못했습니다<br>성함과 연락처 뒷자리를 다시 확인해 주세요',
         },
       },
     });

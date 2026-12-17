@@ -95,7 +95,8 @@
     const errorBox = form.querySelector('.form-error');
     const submit = form.querySelector('button[type="submit"]');
     const submitLabel = submit.textContent;
-    const phone = form.elements.phone;
+    const phone = form.elements.phone;    // 현장방문: 전체 번호
+    const phone4 = form.elements.phone4;  // 예약자 체크인: 뒷 4자리
     const birth = form.elements.birth;
     const passStore = 'checkin_last_pass_' + eventId;
 
@@ -125,8 +126,9 @@
         });
     }
 
-    phone.addEventListener('input', function () { phone.value = formatPhoneInput(phone.value); });
-    birth.addEventListener('input', function () { birth.value = formatBirthInput(birth.value); });
+    if (phone) phone.addEventListener('input', function () { phone.value = formatPhoneInput(phone.value); });
+    if (phone4) phone4.addEventListener('input', function () { phone4.value = phone4.value.replace(/\D/g, '').slice(0, 4); });
+    if (birth) birth.addEventListener('input', function () { birth.value = formatBirthInput(birth.value); });
 
     // 현장방문: "어떻게 알고 오셨나요?" — 기타 선택 시 직접 입력칸 표시
     const channel = form.elements.channel;
@@ -151,13 +153,24 @@
       e.preventDefault();
       showError('');
       const name = form.elements.name.value.trim();
-      const digits = phone.value.replace(/\D/g, '');
-      const birthDigits = birth.value.replace(/\D/g, '');
-      const gender = form.elements.gender.value;
+      const payload = { action: opts.action, e: eventId, name: name };
       if (!name) return showError('이름을 입력해 주세요.');
-      if (!/^01[016789]\d{7,8}$/.test(digits)) return showError('휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)');
-      if (!isValidBirth(birthDigits)) return showError('생년월일 8자리를 정확히 입력해 주세요. (예: 19900101)');
-      if (!gender) return showError('성별을 선택해 주세요.');
+      if (phone4) {
+        payload.phone4 = phone4.value.replace(/\D/g, '');
+        if (!/^\d{4}$/.test(payload.phone4)) return showError('연락처 뒷 4자리를 입력해 주세요.');
+      }
+      if (phone) {
+        payload.phone = phone.value.replace(/\D/g, '');
+        if (!/^01[016789]\d{7,8}$/.test(payload.phone)) return showError('휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)');
+      }
+      if (birth) {
+        payload.birth = birth.value.replace(/\D/g, '');
+        if (!isValidBirth(payload.birth)) return showError('생년월일 8자리를 정확히 입력해 주세요. (예: 19900101)');
+      }
+      if (form.elements.gender) {
+        payload.gender = form.elements.gender.value;
+        if (!payload.gender) return showError('성별을 선택해 주세요.');
+      }
       let channelValue = '';
       if (channel) {
         if (!channel.value) return showError('어떻게 알고 오셨는지 선택해 주세요.');
@@ -168,12 +181,11 @@
           channelValue = '기타: ' + other;
         }
       }
-      if (!form.elements.consent.checked) return showError('개인정보 수집·이용에 동의해 주세요.');
+      if (form.elements.consent && !form.elements.consent.checked) return showError('개인정보 수집·이용에 동의해 주세요.');
 
       submit.disabled = true;
       submit.textContent = '확인 중…';
       try {
-        const payload = { action: opts.action, e: eventId, name: name, phone: digits, birth: birthDigits, gender: gender };
         if (channel) payload.channel = channelValue;
         const data = await api(payload);
         showResult(opts.results[data.result] || { tone: 'ok', label: '완료', title: '운영진에게 이 화면을 보여주세요' }, data);
@@ -189,7 +201,7 @@
       const pass = {
         tone: spec.tone, label: spec.label, title: spec.title, note: spec.note || '',
         name: data.name, type: data.type || '', time: data.time || '', no: data.no || '',
-        phone: maskPhone(phone.value), date: today(),
+        phone: phone ? maskPhone(phone.value) : '***-****-' + phone4.value, date: today(),
       };
       try { localStorage.setItem(passStore, JSON.stringify(pass)); } catch (e) { /* 저장 실패는 무시 */ }
       form.reset();

@@ -194,30 +194,34 @@ function newEventId_() {
 
 // ================================================================ 방문자 동작
 
-/** QR 1: 예약자 체크인. 명단에 있으면 방문 처리, 없으면 현장방문 + 확인필요로 추가. */
+/** QR 1: 예약자 체크인 (이름 + 연락처 뒷 4자리). 명단에 있으면 방문 처리, 없으면 확인필요로 추가. */
 function checkIn_(ev, body) {
-  const input = validateInput_(body);
+  const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+  const last4 = String(body.phone4 || '').replace(/\D/g, '');
+  if (!name || name.length > 30) throw new Error('이름을 정확히 입력해 주세요.');
+  if (!/^\d{4}$/.test(last4)) throw new Error('연락처 뒷 4자리를 입력해 주세요.');
+  const input = { name: name };
+
   const table = openTable_(ev.sheet);
-  const match = findByPhone_(table.rows, input.phone);
+  const sameName = table.rows.filter(function (r) { return normName_(r.name) === normName_(name); });
+  const hits = sameName.filter(function (r) { return normPhone_(r.phone).slice(-4) === last4; });
+  // 같은 이름·뒷자리가 여러 줄이면 아직 방문하지 않은 예약 줄을 우선
+  const match = hits.filter(function (r) { return r.visit === VISIT.RESERVED && r.status !== STATUS.IN; })[0] ||
+    hits.filter(function (r) { return r.status !== STATUS.IN; })[0] || hits[0];
   if (match) return markVisited_(table, match, input, 'QR체크인');
 
-  const hasSameName = table.rows.some(function (r) {
-    return r.visit === VISIT.RESERVED && normName_(r.name) === normName_(input.name);
-  });
+  const hasSameName = sameName.some(function (r) { return r.visit === VISIT.RESERVED; });
   const time = now_();
   appendRow_(table, {
-    name: input.name,
-    phone: formatPhone_(input.phone),
-    birth: input.birth,
-    gender: input.gender,
-    age: input.age,
+    name: name,
+    phone: '뒷자리 ' + last4,
     visit: VISIT.WALKIN,
     status: STATUS.IN,
     time: time,
     source: 'QR체크인',
-    memo: CHECK_NEEDED + ': ' + (hasSameName ? '같은 이름의 예약자 있음(연락처 다름)' : '예약 명단에 없음'),
+    memo: CHECK_NEEDED + ': ' + (hasSameName ? '같은 이름의 예약자 있음(뒷자리 다름)' : '예약 명단에 없음'),
   });
-  return { ok: true, result: 'not_on_list', name: input.name, type: CHECK_NEEDED, time: time, no: countVisited_(table) + 1 };
+  return { ok: true, result: 'not_on_list', name: name, type: CHECK_NEEDED, time: time, no: countVisited_(table) + 1 };
 }
 
 /** QR 2: 현장방문 등록. 이미 명단에 있으면 그 행을 체크인, 아니면 현장방문으로 추가. */
