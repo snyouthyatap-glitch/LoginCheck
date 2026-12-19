@@ -35,6 +35,7 @@
       </div>
       <div class="actions">
         <button class="btn primary" id="new-event" type="button">새 행사</button>
+        <button class="btn" id="capacity-btn" type="button">정원 설정</button>
         <button class="btn" id="refresh" type="button">새로고침</button>
         <button class="btn" id="export" type="button">CSV 내려받기</button>
         <button class="btn danger" id="finalize" type="button">노쇼 확정</button>
@@ -119,10 +120,34 @@
         <span>행사 이름</span>
         <input name="name" maxlength="50" placeholder="예: 2027 신년 설명회 1/10" required>
       </label>
+      <label class="field">
+        <span>정원 <small>(비우면 제한 없음)</small></span>
+        <input name="capacity" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="예: 60">
+      </label>
       <p class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button class="btn" type="button" id="new-cancel">취소</button>
         <button class="btn primary" type="submit">만들기</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 정원 설정 -->
+  <dialog id="capacity-dialog">
+    <form id="capacity-form" method="dialog" novalidate>
+      <h2>정원 설정</h2>
+      <p class="hint" style="text-align:left;margin:0 0 14px">
+        정원 = 예약자(노쇼 제외) + 입장한 현장방문자.<br>
+        정원이 차면 현장방문 등록이 자동으로 마감됩니다. 예약자 체크인은 계속 가능합니다.
+      </p>
+      <label class="field">
+        <span>정원 <small>(0 또는 비우면 제한 없음)</small></span>
+        <input name="capacity" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="예: 60">
+      </label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="capacity-cancel">취소</button>
+        <button class="btn primary" type="submit">저장</button>
       </div>
     </form>
   </dialog>

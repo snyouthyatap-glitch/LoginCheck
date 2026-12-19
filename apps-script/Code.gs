@@ -12,7 +12,9 @@
 
 const REGISTRY_SHEET = '행사목록';
 const SUMMARY_SHEET = '요약';
-const REGISTRY_HEADERS = ['행사ID', '행사이름', '시트ID(수정 금지)', '생성일시'];
+const REGISTRY_HEADERS = ['행사ID', '행사이름', '시트ID(수정 금지)', '생성일시', '정원'];
+const CAPACITY_COL = 5; // 행사목록 시트의 정원 열 (비우거나 0 = 제한 없음)
+const CAPACITY_MAX = 10000;
 
 const VISIT = { RESERVED: '예약', WALKIN: '현장방문' };
 const STATUS = { NONE: '미방문', IN: '방문', NOSHOW: '노쇼' };
@@ -78,7 +80,10 @@ function route_(body) {
       return walkIn_(getEvent_(body.e), body);
     case 'create_event':
       requireAdmin_(body.key);
-      return { ok: true, event: createEvent_(body.name) };
+      return { ok: true, event: createEvent_(body.name, body.capacity) };
+    case 'set_capacity':
+      requireAdmin_(body.key);
+      return setCapacity_(getEvent_(body.e), body.capacity);
     case 'set_status':
       requireAdmin_(body.key);
       return setStatus_(getEvent_(body.e), body);
@@ -101,6 +106,10 @@ function registrySheet_() {
       .setFontWeight('bold').setBackground('#eef1f4');
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, sheet.getMaxRows(), 1).setNumberFormat('@');
+  } else if (!cellText_(sheet.getRange(1, CAPACITY_COL).getValue())) {
+    // 정원 기능 이전에 만든 행사목록 시트에 정원 열 헤더 추가
+    sheet.getRange(1, CAPACITY_COL).setValue(REGISTRY_HEADERS[CAPACITY_COL - 1])
+      .setFontWeight('bold').setBackground('#eef1f4');
   }
   return sheet;
 }
@@ -110,8 +119,11 @@ function listEvents_() {
   const last = sheet.getLastRow();
   if (last < 2) return [];
   return sheet.getRange(2, 1, last - 1, REGISTRY_HEADERS.length).getValues()
-    .map(function (v) {
-      return { id: cellText_(v[0]), name: cellText_(v[1]), sheetId: Number(v[2]), createdAt: cellText_(v[3]) };
+    .map(function (v, i) {
+      return {
+        id: cellText_(v[0]), name: cellText_(v[1]), sheetId: Number(v[2]), createdAt: cellText_(v[3]),
+        capacity: parseCapacity_(v[CAPACITY_COL - 1]), registryRow: i + 2,
+      };
     })
     .filter(function (ev) { return ev.id && ev.name; });
 }
@@ -135,13 +147,61 @@ function getEvent_(id) {
 
 function publicEvent_(id) {
   const ev = getEvent_(id);
-  return { ok: true, event: { id: ev.id, name: ev.name } };
+  const cap = capacityInfo_(ev, openTable_(ev.sheet).rows);
+  return { ok: true, event: { id: ev.id, name: ev.name, full: cap.full } };
+}
+
+// ================================================================ 정원
+
+/** 정원 칸 값 → 숫자 (비어 있거나 숫자가 아니면 0 = 제한 없음) */
+function parseCapacity_(v) {
+  const n = Math.floor(Number(String(v == null ? '' : v).replace(/[^0-9.]/g, '')));
+  return isFinite(n) && n > 0 ? n : 0;
+}
+
+function validCapacity_(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return 0;
+  const s = String(v).trim();
+  if (!/^\d+$/.test(s) || Number(s) > CAPACITY_MAX) {
+    throw new Error('정원은 0~' + CAPACITY_MAX + ' 사이의 숫자로 입력해 주세요. (0 = 제한 없음)');
+  }
+  return Number(s);
+}
+
+/**
+ * 정원 사용 인원 = 예약자(노쇼 제외, 자리 확보) + 입장한 현장방문자
+ * 예약자가 노쇼로 확정되면 그 자리는 현장방문으로 받을 수 있게 풀림
+ */
+function capacityInfo_(ev, rows) {
+  const capacity = ev.capacity || 0;
+  const used = rows.filter(function (r) {
+    if (r.visit === VISIT.RESERVED) return r.status !== STATUS.NOSHOW;
+    return r.status === STATUS.IN;
+  }).length;
+  return {
+    capacity: capacity,
+    used: used,
+    remaining: capacity ? Math.max(0, capacity - used) : null,
+    full: capacity > 0 && used >= capacity,
+  };
+}
+
+function setCapacity_(ev, raw) {
+  const capacity = validCapacity_(raw);
+  registrySheet_().getRange(ev.registryRow, CAPACITY_COL).setValue(capacity || '');
+  ev.capacity = capacity;
+  try {
+    writeSummarySheet_();
+  } catch (err) {
+    // 요약 시트 갱신 실패는 정원 저장에 영향을 주지 않음
+  }
+  return { ok: true, capacity: capacityInfo_(ev, openTable_(ev.sheet).rows) };
 }
 
 function listEventsWithCounts_() {
   return listEvents_().reverse().map(function (ev) {
     const sheet = sheetById_(ev.sheetId);
-    const out = { id: ev.id, name: ev.name, createdAt: ev.createdAt, sheetName: sheet ? sheet.getName() : '(시트 없음)' };
+    const out = { id: ev.id, name: ev.name, createdAt: ev.createdAt, capacity: ev.capacity, sheetName: sheet ? sheet.getName() : '(시트 없음)' };
     if (sheet) {
       try {
         const s = summarize_(openTable_(sheet).rows);
@@ -155,9 +215,10 @@ function listEventsWithCounts_() {
   });
 }
 
-function createEvent_(rawName) {
+function createEvent_(rawName, rawCapacity) {
   const name = String(rawName || '').trim().replace(/\s+/g, ' ');
   if (!name || name.length > 50) throw new Error('행사 이름을 1~50자로 입력해 주세요.');
+  const capacity = validCapacity_(rawCapacity);
   if (listEvents_().some(function (ev) { return ev.name === name; })) {
     throw new Error('같은 이름의 행사가 이미 있습니다. 이름에 날짜 등을 붙여 구분해 주세요.');
   }
@@ -169,9 +230,9 @@ function createEvent_(rawName) {
   const id = newEventId_();
   const registry = registrySheet_();
   registry.getRange(registry.getLastRow() + 1, 1, 1, REGISTRY_HEADERS.length)
-    .setValues([[id, name, sheet.getSheetId(), now_()]]);
+    .setValues([[id, name, sheet.getSheetId(), now_(), capacity || '']]);
   writeSummarySheet_();
-  return { id: id, name: name, sheetName: sheet.getName() };
+  return { id: id, name: name, sheetName: sheet.getName(), capacity: capacity };
 }
 
 function uniqueSheetName_(name) {
@@ -232,6 +293,11 @@ function walkIn_(ev, body) {
   const table = openTable_(ev.sheet);
   const match = findByPhone_(table.rows, input.phone);
   if (match) return markVisited_(table, match, input, '현장방문QR');
+
+  // 명단에 없는 새 현장방문자만 정원 확인 (예약자 체크인은 항상 가능)
+  if (capacityInfo_(ev, table.rows).full) {
+    return { ok: false, full: true, error: '정원이 모두 찼습니다. 현장 등록이 마감되었습니다.' };
+  }
 
   const time = now_();
   appendRow_(table, {
@@ -322,6 +388,7 @@ function buildReport_(ev) {
     ok: true,
     event: { id: ev.id, name: ev.name, sheetName: ev.sheet.getName() },
     summary: summarize_(rows),
+    capacity: capacityInfo_(ev, rows),
     rows: rows.map(function (r) {
       return {
         row: r.rowNum, name: r.name, phone: formatPhone_(normPhone_(r.phone)) || r.phone,
@@ -487,14 +554,16 @@ function changeAdminPin() {
 function writeSummarySheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SUMMARY_SHEET) || ss.insertSheet(SUMMARY_SHEET, 1);
-  const head = ['행사이름', '생성일시', '예약', '예약 실참', '노쇼·미방문', '참석률(%)', '현장방문', '확인필요', '총 실참', '남', '여']
+  const head = ['행사이름', '생성일시', '정원', '정원 사용', '예약', '예약 실참', '노쇼·미방문', '참석률(%)', '현장방문', '확인필요', '총 실참', '남', '여']
     .concat(AGE_BANDS).concat(CHANNELS.map(function (c) { return '유입: ' + c; }));
   const lines = [head];
   listEvents_().forEach(function (ev) {
     const s = sheetById_(ev.sheetId);
     if (!s) return;
-    const sum = summarize_(openTable_(s).rows);
-    lines.push([ev.name, ev.createdAt, sum.reservedTotal, sum.reservedVisited, sum.noShow, sum.rate, sum.walkIn,
+    const rows = openTable_(s).rows;
+    const sum = summarize_(rows);
+    const cap = capacityInfo_(ev, rows);
+    lines.push([ev.name, ev.createdAt, cap.capacity || '제한 없음', cap.used, sum.reservedTotal, sum.reservedVisited, sum.noShow, sum.rate, sum.walkIn,
       sum.needCheck, sum.attended, sum.gender['남'], sum.gender['여']]
       .concat(sum.ages.slice(0, AGE_BANDS.length).map(function (a) { return a.count; }))
       .concat(sum.channels.slice(0, CHANNELS.length).map(function (c) { return c.count; })));

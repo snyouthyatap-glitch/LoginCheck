@@ -88,6 +88,11 @@ a { color: var(--accent); }
 .result.ok h2 { color: var(--ok); }
 .result.warn h2 { color: var(--warn); }
 
+.closed { text-align: center; padding: 18px 4px 8px; }
+.closed-icon { width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%; background: var(--warn-bg); color: var(--warn); display: grid; place-items: center; }
+.closed-icon svg { width: 30px; height: 30px; }
+.closed h2 { margin: 0 0 8px; font-size: 20px; }
+.closed p { margin: 0; color: var(--muted); line-height: 1.6; }
 .setup-banner { margin-bottom: 16px; padding: 12px 14px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 14px; }
 
 /* ---------- 관리자 화면 ---------- */
@@ -134,6 +139,7 @@ dialog h2 { margin: 0 0 6px; font-size: 20px; }
 .stat .label { font-size: 13px; color: var(--muted); }
 .stat .value { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; }
 .stat .sub { font-size: 12px; color: var(--muted); }
+.stat .value small { font-size: 16px; font-weight: 600; color: var(--muted); }
 .stat.ok .value { color: var(--ok); }
 .stat.err .value { color: var(--err); }
 .stat.warn .value { color: var(--warn); }

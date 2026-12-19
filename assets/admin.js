@@ -90,6 +90,7 @@
     $('finalize').disabled = !id;
     $('export').disabled = !id;
     $('refresh').disabled = !id;
+    $('capacity-btn').disabled = !id;
     if (!id) {
       $('updated').textContent = '';
       return;
@@ -125,6 +126,7 @@
     const err = newForm.querySelector('.form-error');
     const btn = newForm.querySelector('button[type=submit]');
     const name = newForm.elements.name.value.trim();
+    const capacity = newForm.elements.capacity.value.replace(/\D/g, '');
     if (!name) {
       err.textContent = '행사 이름을 입력해 주세요.';
       err.hidden = false;
@@ -132,7 +134,7 @@
     }
     btn.disabled = true;
     try {
-      const res = await C.api({ action: 'create_event', key: state.key, name: name });
+      const res = await C.api({ action: 'create_event', key: state.key, name: name, capacity: capacity });
       dialog.close();
       const data = await C.api({ action: 'events', key: state.key });
       state.events = data.events;
@@ -148,12 +150,50 @@
     }
   });
 
+  // ---------- 정원 ----------
+  const capDialog = $('capacity-dialog');
+  const capForm = $('capacity-form');
+  $('capacity-btn').addEventListener('click', function () {
+    capForm.querySelector('.form-error').hidden = true;
+    capForm.elements.capacity.value = state.capacity && state.capacity.capacity ? state.capacity.capacity : '';
+    capDialog.showModal();
+    capForm.elements.capacity.focus();
+  });
+  $('capacity-cancel').addEventListener('click', function () { capDialog.close(); });
+  capForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const err = capForm.querySelector('.form-error');
+    const btn = capForm.querySelector('button[type=submit]');
+    const raw = capForm.elements.capacity.value.trim();
+    if (raw && !/^\d+$/.test(raw)) {
+      err.textContent = '숫자만 입력해 주세요.';
+      err.hidden = false;
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await C.api({ action: 'set_capacity', key: state.key, e: state.eventId, capacity: raw || '0' });
+      capDialog.close();
+      await loadReport();
+      const c = res.capacity;
+      notice('ok', c.capacity
+        ? '정원을 ' + c.capacity + '명으로 설정했습니다. (현재 ' + c.used + '명' + (c.full ? ', 현장 등록 마감' : ', 남은 자리 ' + c.remaining + '명') + ')'
+        : '정원 제한을 없앴습니다.');
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // ---------- 현황 ----------
   async function loadReport() {
     const data = await C.api({ action: 'list', key: state.key, e: state.eventId });
     state.event = data.event;
     state.rows = data.rows;
-    renderStats(data.summary);
+    state.capacity = data.capacity;
+    renderStats(data.summary, data.capacity);
     renderBreakdowns(data.summary);
     renderFilters();
     renderRows();
@@ -192,8 +232,16 @@
     }
   });
 
-  function renderStats(s) {
+  function renderStats(s, cap) {
+    const capCard = !cap || !cap.capacity
+      ? { label: '정원', value: '<small>제한 없음</small>', sub: '정원 설정 버튼으로 지정', tone: '' }
+      : {
+        label: '정원', value: cap.used + '<small> / ' + cap.capacity + '</small>',
+        sub: cap.full ? '마감 · 현장 등록 중단' : '남은 자리 ' + cap.remaining + '명',
+        tone: cap.full ? 'err' : (cap.remaining <= 5 ? 'warn' : 'ok'),
+      };
     const cards = [
+      capCard,
       { label: '예약', value: s.reservedTotal, tone: '' },
       { label: '예약 실참', value: s.reservedVisited, sub: '참석률 ' + s.rate + '%', tone: 'ok' },
       { label: '노쇼·미방문', value: s.noShow, tone: 'err' },

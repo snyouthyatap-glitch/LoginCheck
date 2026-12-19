@@ -25,7 +25,11 @@
     } catch (err) {
       throw new Error('서버 응답을 읽지 못했습니다. 웹 앱 배포 설정(액세스 권한: 모든 사용자)을 확인해 주세요.');
     }
-    if (!data.ok) throw new Error(data.error || '요청을 처리하지 못했습니다.');
+    if (!data.ok) {
+      const error = new Error(data.error || '요청을 처리하지 못했습니다.');
+      error.full = !!data.full;
+      throw error;
+    }
     return data;
   }
 
@@ -119,7 +123,10 @@
       submit.disabled = true;
     } else {
       api({ action: 'event', e: eventId })
-        .then(function (data) { setEventName(data.event.name); })
+        .then(function (data) {
+          setEventName(data.event.name);
+          if (opts.closeWhenFull && data.event.full) showClosed();
+        })
         .catch(function (err) {
           banner(err.message);
           submit.disabled = true;
@@ -142,6 +149,20 @@
         if (!otherWrap.hidden) form.elements.channel_other.focus();
       });
       form.addEventListener('reset', function () { setTimeout(syncOther, 0); });
+    }
+
+    // 정원 마감: 폼을 닫고 안내만 표시 (예약자 체크인 링크는 유지)
+    function showClosed() {
+      if (document.getElementById('closed')) return;
+      const box = document.createElement('div');
+      box.id = 'closed';
+      box.className = 'closed';
+      box.innerHTML =
+        '<div class="closed-icon">' + ICONS.warn + '</div>' +
+        '<h2>현장 등록이 마감되었습니다</h2>' +
+        '<p>정원이 모두 찼습니다.<br>자세한 내용은 운영진에게 문의해 주세요.</p>';
+      form.hidden = true;
+      form.before(box);
     }
 
     function showError(msg) {
@@ -190,7 +211,8 @@
         const data = await api(payload);
         showResult(opts.results[data.result] || { tone: 'ok', label: '완료', title: '운영진에게 이 화면을 보여주세요' }, data);
       } catch (err) {
-        showError(err.message);
+        if (err.full && opts.closeWhenFull) showClosed();
+        else showError(err.message);
       } finally {
         submit.disabled = false;
         submit.textContent = submitLabel;
