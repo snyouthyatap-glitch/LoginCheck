@@ -35,6 +35,7 @@
       </div>
       <div class="actions">
         <button class="btn primary" id="new-event" type="button">새 행사</button>
+        <button class="btn primary" id="add-btn" type="button">현장 추가</button>
         <button class="btn" id="capacity-btn" type="button">정원 설정</button>
         <button class="btn" id="refresh" type="button">새로고침</button>
         <button class="btn" id="export" type="button">CSV 내려받기</button>
@@ -144,10 +145,56 @@
         <span>정원 <small>(0 또는 비우면 제한 없음)</small></span>
         <input name="capacity" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="예: 60">
       </label>
+      <label class="field">
+        <span>예비석 <small>(명단에 없지만 올 사람 수, 없으면 0)</small></span>
+        <input name="hold" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="예: 5">
+      </label>
+      <p class="hint" style="text-align:left;margin:-4px 0 14px">
+        예비석만큼은 일반 현장방문 QR로 받지 않고 남겨 둡니다.<br>
+        예비석 손님이 오면 <b>현장 추가</b> 버튼으로 등록하세요.
+      </p>
       <p class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button class="btn" type="button" id="capacity-cancel">취소</button>
         <button class="btn primary" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 현장 추가 (운영진이 직접 등록) -->
+  <dialog id="add-dialog">
+    <form id="add-form" method="dialog" novalidate>
+      <h2>현장 추가</h2>
+      <p class="hint" style="text-align:left;margin:0 0 14px" id="add-hint">운영진이 직접 입장 처리합니다. 정원이 차 있어도 등록됩니다.</p>
+      <label class="field">
+        <span>이름</span>
+        <input name="name" maxlength="30" required>
+      </label>
+      <label class="field">
+        <span>휴대폰 번호 <small>(선택)</small></span>
+        <input name="phone" type="tel" inputmode="numeric" placeholder="010-0000-0000">
+      </label>
+      <label class="field">
+        <span>생년월일 <small>(선택, 8자리)</small></span>
+        <input name="birth" inputmode="numeric" placeholder="예: 19900101" maxlength="10">
+      </label>
+      <fieldset class="field seg">
+        <legend>성별 <small>(선택)</small></legend>
+        <label><input type="radio" name="gender" value="남"><span>남</span></label>
+        <label><input type="radio" name="gender" value="여"><span>여</span></label>
+      </fieldset>
+      <label class="field">
+        <span>메모 <small>(선택)</small></span>
+        <input name="memo" maxlength="100" placeholder="예: 강사님 지인">
+      </label>
+      <label class="consent">
+        <input type="checkbox" name="hold" checked>
+        <span>예비석으로 등록 (예비석 자리를 씁니다)</span>
+      </label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="add-cancel">취소</button>
+        <button class="btn primary" type="submit">입장 처리</button>
       </div>
     </form>
   </dialog>
