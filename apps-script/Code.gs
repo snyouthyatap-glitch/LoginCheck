@@ -19,7 +19,7 @@ const HOLD_SOURCE = '예비석';
 const CAPACITY_MAX = 10000;
 
 const VISIT = { RESERVED: '예약', WALKIN: '현장방문' };
-const STATUS = { NONE: '미방문', IN: '방문', NOSHOW: '노쇼' };
+const STATUS = { NONE: '미방문', IN: '방문', NOSHOW: '노쇼', CANCEL: '취소' }; // 취소 = 예약 취소 (정원·노쇼에서 제외)
 const CHECK_NEEDED = '확인필요';
 
 // 행사 시트의 열. 새 행사 시트는 이 순서로 만들어집니다.
@@ -184,7 +184,7 @@ function capacityInfo_(ev, rows) {
   const capacity = ev.capacity || 0;
   const hold = capacity ? Math.min(ev.hold || 0, capacity) : 0;
   const used = rows.filter(function (r) {
-    if (r.visit === VISIT.RESERVED) return r.status !== STATUS.NOSHOW;
+    if (r.visit === VISIT.RESERVED) return r.status !== STATUS.NOSHOW && r.status !== STATUS.CANCEL;
     return r.status === STATUS.IN;
   }).length;
   // 예비석: 관리자가 "현장 추가" 로 넣은 사람만 예비석을 씀
@@ -389,6 +389,7 @@ function markVisited_(table, row, input, source) {
   const notes = row.memo ? [row.memo] : [];
   if (normName_(row.name) !== normName_(input.name)) notes.push('입력 이름 다름: ' + input.name);
   if (row.status === STATUS.NOSHOW) notes.push('노쇼 확정 후 입장');
+  if (row.status === STATUS.CANCEL) notes.push('예약 취소 후 입장');
 
   const changes = {
     visit: row.visit,
@@ -415,12 +416,15 @@ function countVisited_(table) {
 // ================================================================ 관리자 동작
 
 function setStatus_(ev, body) {
-  const allowed = [STATUS.IN, STATUS.NONE, STATUS.NOSHOW];
+  const allowed = [STATUS.IN, STATUS.NONE, STATUS.NOSHOW, STATUS.CANCEL];
   if (allowed.indexOf(body.status) < 0) throw new Error('잘못된 상태 값입니다.');
   const table = openTable_(ev.sheet);
   const row = table.rows.filter(function (r) { return r.rowNum === Number(body.row); })[0];
   if (!row || normPhone_(row.phone) !== normPhone_(body.phone)) {
     throw new Error('시트가 바뀌었습니다. 새로고침 후 다시 시도해 주세요.');
+  }
+  if (body.status === STATUS.CANCEL && row.visit !== VISIT.RESERVED) {
+    throw new Error('예약 취소는 예약자만 할 수 있습니다. 현장방문자는 입장 취소를 사용해 주세요.');
   }
   updateRow_(table, row.rowNum, {
     status: body.status,
@@ -468,7 +472,9 @@ function buildReport_(ev) {
 }
 
 function summarize_(rows) {
-  const reserved = rows.filter(function (r) { return r.visit === VISIT.RESERVED; });
+  const cancelled = rows.filter(function (r) { return r.visit === VISIT.RESERVED && r.status === STATUS.CANCEL; }).length;
+  // 예약 취소한 사람은 예약 인원·노쇼·참석률 계산에서 뺌
+  const reserved = rows.filter(function (r) { return r.visit === VISIT.RESERVED && r.status !== STATUS.CANCEL; });
   const reservedVisited = reserved.filter(function (r) { return r.status === STATUS.IN; }).length;
   const attendees = rows.filter(function (r) { return r.status === STATUS.IN; });
 
@@ -482,6 +488,7 @@ function summarize_(rows) {
 
   return {
     reservedTotal: reserved.length,
+    cancelled: cancelled,
     reservedVisited: reservedVisited,
     noShow: reserved.length - reservedVisited,
     walkIn: rows.filter(function (r) { return r.visit === VISIT.WALKIN && r.status === STATUS.IN; }).length,
@@ -620,7 +627,7 @@ function changeAdminPin() {
 function writeSummarySheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SUMMARY_SHEET) || ss.insertSheet(SUMMARY_SHEET, 1);
-  const head = ['행사이름', '생성일시', '정원', '정원 사용', '예비석', '예비석 사용', '예약', '예약 실참', '노쇼·미방문', '참석률(%)', '현장방문', '확인필요', '총 실참', '남', '여']
+  const head = ['행사이름', '생성일시', '정원', '정원 사용', '예비석', '예비석 사용', '예약', '예약 취소', '예약 실참', '노쇼·미방문', '참석률(%)', '현장방문', '확인필요', '총 실참', '남', '여']
     .concat(AGE_BANDS).concat(CHANNELS.map(function (c) { return '유입: ' + c; }));
   const lines = [head];
   listEvents_().forEach(function (ev) {
@@ -629,7 +636,7 @@ function writeSummarySheet_() {
     const rows = openTable_(s).rows;
     const sum = summarize_(rows);
     const cap = capacityInfo_(ev, rows);
-    lines.push([ev.name, ev.createdAt, cap.capacity || '제한 없음', cap.used, cap.hold, cap.holdUsed, sum.reservedTotal, sum.reservedVisited, sum.noShow, sum.rate, sum.walkIn,
+    lines.push([ev.name, ev.createdAt, cap.capacity || '제한 없음', cap.used, cap.hold, cap.holdUsed, sum.reservedTotal, sum.cancelled, sum.reservedVisited, sum.noShow, sum.rate, sum.walkIn,
       sum.needCheck, sum.attended, sum.gender['남'], sum.gender['여']]
       .concat(sum.ages.slice(0, AGE_BANDS.length).map(function (a) { return a.count; }))
       .concat(sum.channels.slice(0, CHANNELS.length).map(function (c) { return c.count; })));
@@ -653,7 +660,7 @@ function formatEventSheet_(sheet, cols) {
 
   const range = sheet.getRange(2, 1, rows - 1, sheet.getLastColumn());
   const L = function (key) { return '$' + columnLetter_(cols[key] + 1) + '2'; };
-  const ours = ['"' + CHECK_NEEDED + '"', '"' + STATUS.NOSHOW + '"', '"' + STATUS.IN + '"', '"' + VISIT.WALKIN + '"'];
+  const ours = ['"' + CHECK_NEEDED + '"', '"' + STATUS.NOSHOW + '"', '"' + STATUS.CANCEL + '"', '"' + STATUS.IN + '"', '"' + VISIT.WALKIN + '"'];
   const kept = sheet.getConditionalFormatRules().filter(function (rule) {
     const cond = rule.getBooleanCondition();
     const text = cond ? cond.getCriteriaValues().join('') : '';
@@ -665,6 +672,7 @@ function formatEventSheet_(sheet, cols) {
   sheet.setConditionalFormatRules(kept.concat([
     rule('=LEFT(' + L('memo') + ',4)="' + CHECK_NEEDED + '"', '#fff1c2'), // 노랑: 확인필요
     rule('=' + L('status') + '="' + STATUS.NOSHOW + '"', '#f9d6d5'),         // 빨강: 노쇼
+    rule('=' + L('status') + '="' + STATUS.CANCEL + '"', '#e6e6e6'),         // 회색: 예약 취소
     rule('=' + L('visit') + '="' + VISIT.WALKIN + '"', '#dbe8f7'),          // 파랑: 현장방문
     rule('=' + L('status') + '="' + STATUS.IN + '"', '#dcefe2'),            // 초록: 예약 방문
   ]));

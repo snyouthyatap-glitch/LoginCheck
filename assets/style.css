@@ -168,6 +168,10 @@ tr:last-child td { border-bottom: 0; }
 .badge.방문 { background: var(--ok-bg); color: var(--ok); }
 .badge.미방문 { background: #eef0f2; color: var(--muted); }
 .badge.노쇼 { background: var(--err-bg); color: var(--err); }
+.badge.취소 { background: #eef0f2; color: var(--muted); text-decoration: line-through; }
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--err); }
 .badge.예약 { background: #eef0f2; color: var(--ink); }
 .badge.현장방문 { background: var(--info-bg); color: var(--info); }
 tr.needs-check td { background: #fffaea; }

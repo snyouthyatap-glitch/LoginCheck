@@ -7,10 +7,11 @@
   const FILTERS = [
     { id: 'all', label: '전체', test: function () { return true; } },
     { id: 'in', label: '방문', test: function (r) { return r.status === '방문'; } },
-    { id: 'noshow', label: '노쇼·미방문', test: function (r) { return r.visit === '예약' && r.status !== '방문'; } },
+    { id: 'noshow', label: '노쇼·미방문', test: function (r) { return r.visit === '예약' && r.status !== '방문' && r.status !== '취소'; } },
     { id: 'reserved', label: '예약', test: function (r) { return r.visit === '예약'; } },
     { id: 'walkin', label: '현장방문', test: function (r) { return r.visit === '현장방문'; } },
     { id: 'check', label: '확인필요', test: function (r) { return r.needsCheck; } },
+    { id: 'cancel', label: '예약 취소', test: function (r) { return r.status === '취소'; } },
   ];
 
   const state = {
@@ -298,7 +299,7 @@
       };
     const cards = [
       capCard,
-      { label: '예약', value: s.reservedTotal, tone: '' },
+      { label: '예약', value: s.reservedTotal, sub: s.cancelled ? '예약 취소 ' + s.cancelled + '명 제외' : '', tone: '' },
       { label: '예약 실참', value: s.reservedVisited, sub: '참석률 ' + s.rate + '%', tone: 'ok' },
       { label: '노쇼·미방문', value: s.noShow, tone: 'err' },
       { label: '현장방문', value: s.walkIn, tone: 'info' },
@@ -371,9 +372,14 @@
       return;
     }
     $('rows').innerHTML = rows.map(function (r) {
-      const action = r.status === '방문'
-        ? '<button class="btn small" data-act="미방문" data-row="' + r.row + '">입장 취소</button>'
-        : '<button class="btn small primary" data-act="방문" data-row="' + r.row + '">방문 처리</button>';
+      const btn = function (act, label, cls) {
+        return '<button class="btn small' + (cls ? ' ' + cls : '') + '" data-act="' + act + '" data-row="' + r.row + '">' + label + '</button>';
+      };
+      let action;
+      if (r.status === '방문') action = btn('미방문', '입장 취소');
+      else if (r.status === '취소') action = btn('미방문', '취소 철회') + btn('방문', '방문 처리', 'primary');
+      else action = btn('방문', '방문 처리', 'primary') + (r.visit === '예약' ? btn('취소', '예약 취소', 'ghost') : '');
+      action = '<div class="row-actions">' + action + '</div>';
       return '<tr' + (r.needsCheck ? ' class="needs-check"' : '') + '>' +
         '<td><strong>' + esc(r.name) + '</strong></td>' +
         '<td class="num">' + esc(r.phone) + '</td>' +
@@ -396,7 +402,8 @@
     const row = state.rows.filter(function (r) { return String(r.row) === btn.dataset.row; })[0];
     if (!row) return;
     const status = btn.dataset.act;
-    if (status === '미방문' && !confirm(row.name + '님의 입장을 취소할까요?')) return;
+    if (status === '미방문' && row.status === '방문' && !confirm(row.name + '님의 입장을 취소할까요?')) return;
+    if (status === '취소' && !confirm(row.name + '님의 예약을 취소 처리할까요?\n노쇼에서 빠지고, 정원에서 자리가 하나 풀립니다.')) return;
     btn.disabled = true;
     try {
       await C.api({ action: 'set_status', key: state.key, e: state.eventId, row: row.row, phone: row.phone, status: status });
